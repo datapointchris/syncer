@@ -41,6 +41,7 @@ from syncer.report import screen_label
 from syncer.repos import find_repo_in_search_paths
 from syncer.repos import find_untracked_repos
 from syncer.repos import origin_mismatch
+from syncer.run_lock import hold_run_lock
 from syncer.stats import show_stats
 from syncer.sync import run_sync
 from syncer.tracking import events_file_for
@@ -139,28 +140,29 @@ INTERRUPTED_EXIT_CODE = 130
 def run(*, apply: bool, per_branch: bool, policy: str | None, jobs: int, repos_file: Path | None, as_json: bool, verbose: bool) -> None:
     """Both verbs are the same run; only whether it writes and how it is grouped differ."""
     try:
-        if per_branch:
-            reports = report_branches(
-                resolve_config(repos_file),
-                load_tool_config(),
-                cli_policy=policy,
-                apply=apply,
-                jobs=jobs,
-                as_json=as_json,
-                verbose=verbose,
-            )
-        else:
-            syncer_config, repos_path = resolve_registry(repos_file)
-            reports = run_sync(
-                syncer_config,
-                load_tool_config(),
-                events_file(repos_path, repos_file),
-                cli_policy=policy,
-                apply=apply,
-                jobs=jobs,
-                as_json=as_json,
-                verbose=verbose,
-            )
+        with hold_run_lock():
+            if per_branch:
+                reports = report_branches(
+                    resolve_config(repos_file),
+                    load_tool_config(),
+                    cli_policy=policy,
+                    apply=apply,
+                    jobs=jobs,
+                    as_json=as_json,
+                    verbose=verbose,
+                )
+            else:
+                syncer_config, repos_path = resolve_registry(repos_file)
+                reports = run_sync(
+                    syncer_config,
+                    load_tool_config(),
+                    events_file(repos_path, repos_file),
+                    cli_policy=policy,
+                    apply=apply,
+                    jobs=jobs,
+                    as_json=as_json,
+                    verbose=verbose,
+                )
     except KeyboardInterrupt:
         # Nothing is rendered and no event is written. A run that covered some unknown fraction of
         # the registry is not a measurement, and `stats` would read one back as if it were.
@@ -252,7 +254,8 @@ def fetch(
     Exits 1 if any repo could not be fetched, so a scheduler records the run as failed.
     """
     try:
-        reports = run_fetch(resolve_config(repos_file), load_tool_config(), jobs=jobs, as_json=json_output, verbose=verbose)
+        with hold_run_lock():
+            reports = run_fetch(resolve_config(repos_file), load_tool_config(), jobs=jobs, as_json=json_output, verbose=verbose)
     except KeyboardInterrupt:
         error('interrupted — nothing was reported')
         raise typer.Exit(INTERRUPTED_EXIT_CODE) from None

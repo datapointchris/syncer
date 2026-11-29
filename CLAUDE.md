@@ -405,6 +405,11 @@ order never depends on a race. Streaming results as they arrive was rejected bec
 sort. Output is sorted by attention ascending (`synced → operation → warning → error`), so the
 repos needing action land nearest the prompt.
 
+**One run per user at a time.** `check`, `apply` and `fetch` each hold `hold_run_lock`
+(`run_lock.py`) for the whole run. It is an `fcntl.lockf` on `STATE_DIR/run.lock`, and a second
+run waits on it. The thread pool's locks cover one process. Two processes fetching one clone make
+git refuse the loser's ref update with "cannot lock ref ... is at X but expected Y".
+
 **A worker's exception is that repo's report, never the run's.** `run_one` catches it into an
 ordinary error report. An escaping exception would discard every other repo's result.
 

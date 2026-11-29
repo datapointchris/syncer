@@ -27,3 +27,9 @@ def isolate_shared_environment(monkeypatch):
     """
     for name in SHARED_PATH_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def isolate_run_lock(monkeypatch, tmp_path):
+    """Point the run lock at a temp file, so a test never waits on a real syncer run."""
+    monkeypatch.setattr('syncer.run_lock.RUN_LOCK_PATH', tmp_path / 'run.lock')
