@@ -300,6 +300,7 @@ def issues(
                 console.print(f'    found at {found} (update repos.json manually)')
             else:
                 console.print(status_line(ICON_WARN, label, 'missing', 'yellow'))
+                console.print('    not here: syncer apply clones it; to drop it: syncer config edit registry')
             issues_found += 1
             console.print()
             continue

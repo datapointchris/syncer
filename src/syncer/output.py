@@ -5,12 +5,10 @@ pipe into jq, goes to `console`; errors, hints, diagnostics and confirmations go
 A single warning line on stdout turns a JSON parse into a failure that does not even name itself
 as a warning.
 
-Every module renders through this pair. There used to be three separate Console objects — one in
-repos.py that repos.py never used, one in main.py and one in stats.py — so the entire sync
-surface bypassed the helpers below and wrote its errors to stdout, which is the opposite of the
-contract stated in this docstring. The icons and line helpers live here rather than beside the
-git layer for the same reason: they are presentation, and repos.py has no business importing
-rich to run a subprocess.
+Every module renders through this pair. A module with a Console of its own bypasses the helpers
+below and writes its errors to stdout, against the contract above. The icons and line helpers
+live here rather than beside the git layer for the same reason: they are presentation, and
+repos.py has no business importing rich to run a subprocess.
 """
 
 from __future__ import annotations
@@ -80,18 +78,22 @@ def display_width(text: str) -> int:
 
 
 def status_line(icon: str, name: str, msg: str, color: str, branch: str | None = None) -> str:
+    """One row padded to LINE_WIDTH: `{icon}  {name} ____ ({branch}) {msg}`.
+
+    A name too long to leave room for the padding puts the message on an indented line of its
+    own. Run on past the width, the terminal would wrap the row mid-phrase.
+    """
     prefix = f'{icon}  {name} '
-    prefix_w = display_width(prefix)
     if branch:
-        # Displayed: {prefix}{padding} ({branch}) {msg}
-        branch_w = len(f' ({branch}) ')
-        msg_w = len(msg)
-        padding = '_' * max(1, LINE_WIDTH - prefix_w - branch_w - msg_w)
-        return f'[{color}]{prefix}{padding}[/{color}] [blue]({branch})[/blue] [{color}]{msg}[/{color}]'
-    # Displayed: {prefix}{padding} {msg}
-    suffix_w = len(f' {msg}')
-    padding = '_' * max(1, LINE_WIDTH - prefix_w - suffix_w)
-    return f'[{color}]{prefix}{padding} {msg}[/{color}]'
+        tail = f'[blue]({branch})[/blue] [{color}]{msg}[/{color}]'
+        tail_w = len(f'({branch}) {msg}')
+    else:
+        tail = f'[{color}]{msg}[/{color}]'
+        tail_w = len(msg)
+    room = LINE_WIDTH - display_width(prefix) - 1 - tail_w
+    if room < 1:
+        return f'[{color}]{prefix.rstrip()}[/{color}]\n    {tail}'
+    return f'[{color}]{prefix}{"_" * room}[/{color}] {tail}'
 
 
 def examples_epilog(*examples: tuple[str, str]) -> str:

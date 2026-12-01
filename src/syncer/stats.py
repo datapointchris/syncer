@@ -9,13 +9,29 @@ from rich.table import Table
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.config import repo_for
+from syncer.output import LINE_WIDTH
 from syncer.output import console
 from syncer.report import screen_label
+from syncer.tracking import RepoSnapshot
 from syncer.tracking import SyncRunEvent
 from syncer.tracking import find_stale_repos
 from syncer.tracking import read_events
 
 BLOCK_FULL = '\u2588'
+
+
+def bar_room(label_width: int, suffix_width: int, preferred: int) -> int:
+    """The longest bar, up to `preferred`, that keeps `  {label} {bar}  {suffix}` within LINE_WIDTH.
+
+    A row past the width wraps mid-phrase, so a long label shortens the bar rather than the row
+    running on. A bar is never shorter than one block.
+    """
+    return max(1, min(preferred, LINE_WIDTH - 2 - label_width - 1 - 2 - suffix_width))
+
+
+def snapshot_label(snap: RepoSnapshot) -> str:
+    """How a recorded repo is named on screen, by the rule screen_label applies to the registry."""
+    return snap.path if snap.path.startswith('~') else snap.name
 
 
 def time_ago(moment: dt.datetime) -> str:
@@ -96,7 +112,7 @@ def show_commits_graph(config: SyncerConfig, tool_config: ToolConfig) -> None:
 
     max_commits = max(c for _, c in rows)
     label_width = max(len(label) for label, _ in rows)
-    max_bar = 30
+    max_bar = bar_room(label_width, len(str(max_commits)), 30)
     for label, commits in sorted(rows, key=itemgetter(1), reverse=True):
         bar_len = max(1, round(commits / max_commits * max_bar))
         bar = BLOCK_FULL * bar_len
@@ -136,7 +152,7 @@ def show_repo_age(config: SyncerConfig, tool_config: ToolConfig) -> None:
 
     max_age = max(d for _, d in rows)
     label_width = max(len(label) for label, _ in rows)
-    max_bar = 30
+    max_bar = bar_room(label_width, max(len(format_duration(d)) for _, d in rows), 30)
     for label, age_days in sorted(rows, key=itemgetter(1), reverse=True):
         bar_len = max(1, round(age_days / max_age * max_bar)) if max_age > 0 else 1
         bar = BLOCK_FULL * bar_len
@@ -151,10 +167,12 @@ def show_frequently_dirty(events: list[SyncRunEvent]) -> None:
 
     total_runs = len(recent)
     dirty_counts: dict[str, int] = {}
+    labels: dict[str, str] = {}
     for event in recent:
         for snap in event.repos:
             if snap.uncommitted > 0 or snap.unpushed > 0:
                 dirty_counts[snap.path] = dirty_counts.get(snap.path, 0) + 1
+                labels[snap.path] = snapshot_label(snap)
 
     # Only show repos dirty in >25% of runs
     threshold = max(2, total_runs // 4)
@@ -168,25 +186,27 @@ def show_frequently_dirty(events: list[SyncRunEvent]) -> None:
     console.print('  [bold]Frequently Dirty Repos[/bold]')
     console.print('  ' + '\u2500' * 42)
 
-    label_width = max(len(path) for path, _ in frequent)
-    max_bar = 13
+    label_width = max(len(labels[path]) for path, _ in frequent)
+    suffix_width = max(len(f'{count} of {total_runs} runs ({count / total_runs:.0%})') for _, count in frequent)
+    max_bar = bar_room(label_width, suffix_width, 13)
     for path, count in frequent:
         pct = count / total_runs
         bar_len = max(1, round(pct * max_bar))
         bar = BLOCK_FULL * bar_len
-        console.print(f'  {path:<{label_width}s} {bar}  {count} of {total_runs} runs ({pct:.0%})')
+        console.print(f'  {labels[path]:<{label_width}s} {bar}  {count} of {total_runs} runs ({pct:.0%})')
 
 
 def show_stale(events: list[SyncRunEvent]) -> None:
     stale = find_stale_repos(events)
     if not stale:
         return
+    labels = {snap.path: snapshot_label(snap) for event in events for snap in event.repos}
 
     console.print()
     console.print('  [bold]Stale Repos (uncommitted > 3 days)[/bold]')
     console.print('  ' + '\u2500' * 42)
     for path, days in stale:
-        console.print(f'  [yellow]\u26a0 {path:<30s} {days} days[/yellow]')
+        console.print(f'  [yellow]\u26a0 {labels[path]:<30s} {days} days[/yellow]')
 
 
 def show_all_repos(config: SyncerConfig, tool_config: ToolConfig, events: list[SyncRunEvent]) -> None:

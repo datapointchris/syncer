@@ -8,13 +8,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from rich.text import Text
 
 from syncer.classify import refresh_remote
 from syncer.diagnose import Cause
 from syncer.diagnose import classify_failure
 from syncer.output import ALL_ICONS
-from syncer.output import ICON_ERR
 from syncer.output import ICON_OK
+from syncer.output import ICON_WARN
+from syncer.output import LINE_WIDTH
 from syncer.output import display_width
 from syncer.output import status_line
 from syncer.policy import STANDARD_POLICY
@@ -132,31 +134,25 @@ class TestDisplayWidth:
 
 
 class TestStatusLine:
-    def test_without_branch(self):
-        line = status_line(ICON_OK, 'myrepo', 'synced', 'green')
-        assert 'myrepo' in line
-        assert 'synced' in line
-        assert '[green]' in line
-        assert '_' in line
+    """Rows align on LINE_WIDTH, and none runs past it, because the terminal wraps it mid-phrase."""
 
-    def test_with_branch(self):
-        line = status_line(ICON_OK, 'myrepo', 'synced', 'green', branch='main')
-        assert 'myrepo' in line
-        assert 'synced' in line
-        assert '(main)' in line
-        assert '[blue]' in line
+    @pytest.mark.parametrize('branch', [None, 'main'])
+    @pytest.mark.parametrize(
+        ('name', 'widths'),
+        [
+            pytest.param('myrepo', [LINE_WIDTH], id='short name pads to the width'),
+            pytest.param('~/code/' + 'a' * 60, None, id='long name puts the message below'),
+        ],
+    )
+    def test_a_row_never_runs_past_the_line_width(self, name, widths, branch):
+        row = status_line(ICON_WARN, name, 'untracked (not in the registry)', 'yellow', branch=branch)
+        measured = [display_width(line) for line in Text.from_markup(row).plain.splitlines()]
 
-    def test_padding_minimum_one(self):
-        line = status_line(ICON_OK, 'a' * 200, 'synced', 'green')
-        assert '_' in line
-
-    def test_no_branch_vs_branch_alignment(self):
-        # Both lines should target the same LINE_WIDTH
-        no_branch = status_line(ICON_ERR, 'repo', 'no remote', 'red')
-        with_branch = status_line(ICON_OK, 'repo', 'synced', 'green', branch='main')
-        # Both should contain padding
-        assert '_' in no_branch
-        assert '_' in with_branch
+        if widths is None:
+            assert len(measured) == 2
+            assert max(measured) <= LINE_WIDTH
+        else:
+            assert measured == widths
 
 
 class TestRepo:
