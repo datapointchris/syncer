@@ -506,7 +506,7 @@ class TestRemedyRendering:
 
 class TestProtectedBranchReporting:
     """Protection is static config, so a report-only run can say so. Rendering the decided
-    `push` alone would promise a push that --apply is never going to make."""
+    `push` alone would promise a push that `apply` is never going to make."""
 
     def _row(self, action, protected):
         state = BranchState(branch='develop', primary=PrimaryState.AHEAD, ahead=2, upstream='origin/develop')

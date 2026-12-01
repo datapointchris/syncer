@@ -652,7 +652,7 @@ def protection_refusal(action: Action, state: BranchState, policy: Policy) -> Re
 
     Shared with the reporter rather than living inside execute(), because protection is static
     config and therefore knowable without running anything: a report-only run that printed the
-    decided `push` alone would promise a push that `--apply` is never going to make.
+    decided `push` alone would promise a push that `apply` is never going to make.
     """
     if action in PROTECTED_ALLOWED:
         return None

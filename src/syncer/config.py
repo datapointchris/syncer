@@ -152,7 +152,7 @@ watch_remote = ["develop", "dev", "uat", "prod"]
 
 # Rules are "<selector>:<state>" = "<action>". Run `syncer policy show laptop` to see the
 # decision this table actually produces for every state — that matrix is computed from the
-# rules engine itself, so it cannot drift from what --apply will do.
+# rules engine itself, so it cannot drift from what `syncer apply` will do.
 #
 #   selector   exact branch name  >  glob  >  role (default > current)  >  "*"
 #   state      synced | ahead | behind | diverged | no_upstream | gone | detached

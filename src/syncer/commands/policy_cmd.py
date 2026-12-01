@@ -1,7 +1,7 @@
 """`syncer policy` — what a policy actually decides.
 
 The decision matrix here is computed by calling decide() over the full state taxonomy rather
-than described in prose, so it cannot drift from what --apply will do. That is only possible
+than described in prose, so it cannot drift from what `apply` will do. That is only possible
 because decide() is pure: a BranchState and a Policy in, an Action out, no git and no disk.
 """
 
@@ -46,7 +46,7 @@ policy_app = typer.Typer(
 
 # The branch name the matrix evaluates when none is given. Exact-name and glob selectors are
 # resolved against it, so `--branch` is how you check that `release/*:ahead` beats `*:ahead`
-# before trusting --apply across thirty repos.
+# before trusting `apply` across thirty repos.
 DEFAULT_MATRIX_BRANCH = 'main'
 
 # The three roles a branch can hold — (label, is_default, is_current) — which is the other half of
@@ -365,7 +365,7 @@ def policy_show(
 
     The matrix is computed by calling the rules engine, not written down, so it is the policy
     rather than a description of it. Pass --branch to check a name-specific or glob selector:
-    `--branch develop` is how you confirm `develop:ahead` beats `*:ahead` before --apply runs.
+    `--branch develop` is how you confirm `develop:ahead` beats `*:ahead` before `syncer apply` runs.
     """
     tool_config = load_tool_config()
     policies = resolve_policies(tool_config)

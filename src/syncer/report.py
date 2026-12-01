@@ -975,7 +975,7 @@ def report_branches(
 def exit_code_for(reports: list[RepoBranchReport]) -> int:
     """1 if any repo reached ERROR, else 0. One rule, stated once, so it cannot drift.
 
-    Report-only and --apply share it; they differ only in which severities they can produce.
+    `check` and `apply` share it; they differ only in which severities they can produce.
     WARNING stays 0 deliberately — a repo that is `ahead` is the normal state of a machine
     somebody works on, and an exit code that is non-zero every day is one nobody can automate
     against, which is the same reason `issues` printing "N found" and exiting 0 was useless.

@@ -28,7 +28,7 @@ def config_home(tmp_path, monkeypatch):
 
 class TestDecisionMatrix:
     """The matrix is the decision function, not a description of it. If these ever disagree,
-    the rendered table is lying about what --apply will do."""
+    the rendered table is lying about what `apply` will do."""
 
     @pytest.mark.parametrize('policy_name', sorted(BUILTIN_POLICIES))
     def test_agrees_cell_for_cell_with_decide(self, policy_name):
@@ -46,7 +46,7 @@ class TestDecisionMatrix:
 
     def test_branch_name_resolves_exact_and_glob_selectors(self, config_home):
         """The reason --branch exists: confirming a name-specific rule beats `*` before
-        trusting --apply across a set of repos."""
+        trusting `apply` across a set of repos."""
         (config_home / 'config.toml').write_text(
             '[policies.work]\nscope = "all"\n[policies.work.rules]\n"release/*:ahead" = "report"\n"*:ahead" = "push"\n'
         )
@@ -104,7 +104,7 @@ class TestPolicyShow:
 
 class TestProtectedBranchesInShow:
     """protected is machine-local, set per policy in config.toml. `policy show` is where you
-    confirm it covers what you think before trusting --apply."""
+    confirm it covers what you think before trusting `apply`."""
 
     def _work_policy(self, config_home):
         (config_home / 'config.toml').write_text(
