@@ -2,6 +2,7 @@ import json
 import re
 import shutil
 import subprocess
+from itertools import chain
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +18,8 @@ runner = CliRunner()
 
 
 def option_names(command: click.Command) -> set[str]:
-    return {opt for param in command.params if isinstance(param, click.Option) for opt in param.opts}
+    options = [param for param in command.params if isinstance(param, click.Option)]
+    return set(chain.from_iterable(option.opts for option in options))
 
 
 REPO = Path(__file__).parent.parent

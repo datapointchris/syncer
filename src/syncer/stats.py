@@ -200,7 +200,9 @@ def show_stale(events: list[SyncRunEvent]) -> None:
     stale = find_stale_repos(events)
     if not stale:
         return
-    labels = {snap.path: snapshot_label(snap) for event in events for snap in event.repos}
+    labels: dict[str, str] = {}
+    for event in events:
+        labels.update({snap.path: snapshot_label(snap) for snap in event.repos})
 
     console.print()
     console.print('  [bold]Stale Repos (uncommitted > 3 days)[/bold]')

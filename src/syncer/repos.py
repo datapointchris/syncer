@@ -702,7 +702,9 @@ class Repo:
 
     def commit_tree(self, tree: str, parents: tuple[str, ...], message: str) -> tuple[str | None, str]:
         """A commit of `tree` on `parents`, first parent first, made without moving any ref."""
-        parent_args = [arg for parent in parents for arg in ('-p', parent)]
+        parent_args: list[str] = []
+        for parent in parents:
+            parent_args.extend(('-p', parent))
         result = self._git('commit-tree', tree, *parent_args, '-m', message)
         commit = result.stdout.strip()
         return (commit if result.returncode == 0 and commit else None), result.stderr.strip()
