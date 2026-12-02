@@ -259,6 +259,9 @@ def policy_note(state: BranchState, action: Action) -> tuple[str, ...]:
 
     Candidates come from ACTION_DOCS.applies_to, which is proven against the mutators themselves,
     so this cannot advertise an action that would only be refused.
+
+    Two notes rather than one sentence, so each fits an 80-column terminal at the remedy's indent.
+    Notes print with soft_wrap, and a line past the edge wraps flush left, under the row's icons.
     """
     if action in MUTATING_ACTIONS:
         return ()
@@ -270,7 +273,10 @@ def policy_note(state: BranchState, action: Action) -> tuple[str, ...]:
     if not candidates:
         return ()
     selector = 'default' if state.is_default else '*'
-    return (f'syncer chose `{action.value}` here — a policy could do it for you: {selector}:{state.primary.value} = {candidates[0]}',)
+    return (
+        f'syncer chose `{action.value}` here.',
+        f'a policy could do it for you: {selector}:{state.primary.value} = {candidates[0]}',
+    )
 
 
 def remedy_for(state: BranchState, action: Action, repo_path: str, blocked: Refusal | None, refused: Refusal | None) -> Remedy:
