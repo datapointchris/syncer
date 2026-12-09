@@ -1,4 +1,4 @@
-# forge-toolchain: 62
+# forge-toolchain: 63
 fail_fast: true
 default_stages: [pre-commit]
 repos:
@@ -112,7 +112,9 @@ repos:
         #
         # executable reaches the extensionless uv scripts, which identify tags
         # with no language. json reaches package.json, which carries no tag of
-        # its own.
+        # its own. toml reaches pyproject.toml. identify before 2.6.18 has no
+        # pyproject tag, and pre-commit refuses a whole config naming a tag its
+        # identify lacks. A uv repo runs the identify its lock holds.
         #
         # $HOME is not usable here and no script is either: this has to run on
         # any clone, so the whole check is inline. pre-commit execs entry without
@@ -122,7 +124,7 @@ repos:
         entry: bash -c 'q="[\"'\''\`]"; a="([-{%\"'\''\`\\]|[$]|https?:)"; n="yt[-_]dlp|youtube[-_]dl|youtube[-_]transcript[-_]api|pytube"; v="[[:alnum:]_]+=[^[:space:]]*"; w="(${v}|(exec|then|do|else|if|elif|while|until|command|nohup|xargs|sudo|doas|env|uvx|timeout|nice|ionice|stdbuf|setsid|time|(uv|pipx|uv[[:space:]]+tool)[[:space:]]+run)([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?|[0-9][^[:space:]]*|${v}))*)[[:space:]]+"; hits=$(grep -nHIE -e "\"(${n})\"|'\''(${n})'\''|\`(${n})\`" -e "${q}(${n})([[:space:]]*[<>=!~;[]|[[:space:]]+${a})" -e "^[[:space:]]*(import|from|use|extern crate)[[:space:]]+(${n})([^-_[:alnum:]]|$)" -e "(^|[[:space:]])-m[[:space:]]+(yt_dlp|youtube_dl)([^-_[:alnum:]]|$)" -e "(^|[;|&\`]|[$][(])[[:space:]]*(${w})*(yt-dlp|youtube-dl)[[:space:]]+${a}" -e "googleapis[.]com/youtube|youtubei/v1|youtube[.]com/api/timedtext|youtube[.]com/feeds/videos[.]xml|google[.]golang[.]org/api/youtube|github[.]com/kkdai/youtube|google[.]youtube[(]|${q}youtube${q}[[:space:]]*,[[:space:]]*${q}v[0-9]" -- "$@"); [ $? -gt 1 ] && exit 2; hits=$(printf "%s\n" "$hits" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*(#|//|-- |/?[*])"); [ -z "$hits" ] && exit 0; printf "%s\n" "$hits"; echo "These lines send a request to YouTube around ypl, which paces every request to it from one place."; echo "Run yt-dlp as ypl ytdlp -- <args>, and read a video, its transcript or its audio through the ypl API."; exit 1' --
         language: system
         types: [text]
-        types_or: [go, python, shell, javascript, jsx, ts, tsx, rust, lua, pyproject, go-mod, json, executable]
+        types_or: [go, python, shell, javascript, jsx, ts, tsx, rust, lua, toml, go-mod, json, executable]
 
 # generated:markdown - Markdown
   - repo: https://github.com/igorshubovych/markdownlint-cli
