@@ -175,7 +175,10 @@ class TestSummaryBar:
 
         assert len(lines) == line_count
         assert max(display_width(line) for line in lines) <= width
-        assert [c for line in lines for c in line.split(SUMMARY_SEPARATOR)] == [Text.from_markup(c).plain for c in self.COUNTERS]
+        counters_shown = []
+        for line in lines:
+            counters_shown.extend(line.split(SUMMARY_SEPARATOR))
+        assert counters_shown == [Text.from_markup(c).plain for c in self.COUNTERS]
 
 
 class TestRepo:
