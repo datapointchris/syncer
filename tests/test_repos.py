@@ -17,8 +17,10 @@ from syncer.output import ALL_ICONS
 from syncer.output import ICON_OK
 from syncer.output import ICON_WARN
 from syncer.output import LINE_WIDTH
+from syncer.output import SUMMARY_SEPARATOR
 from syncer.output import display_width
 from syncer.output import status_line
+from syncer.output import summary_bar_lines
 from syncer.policy import STANDARD_POLICY
 from syncer.repos import ABORTED_RETURNCODE
 from syncer.repos import TIMEOUT_RETURNCODE
@@ -153,6 +155,27 @@ class TestStatusLine:
             assert max(measured) <= LINE_WIDTH
         else:
             assert measured == widths
+
+
+class TestSummaryBar:
+    """The bar breaks between counters, so no counter or separator is split across lines."""
+
+    COUNTERS = [
+        f'[green]{ICON_OK}  12 synced[/green]',
+        f'[green]{ICON_OK}  3 cloned[/green]',
+        f'[green]{ICON_OK}  4 pulled[/green]',
+        f'[green]{ICON_OK}  5 pushed[/green]',
+        f'[yellow]{ICON_WARN}  4 need you[/yellow]',
+        f'[red]{ICON_WARN}  1 unverified[/red]',
+    ]
+
+    @pytest.mark.parametrize(('width', 'line_count'), [(LINE_WIDTH, 2), (200, 1)])
+    def test_lines_fit_the_width_and_keep_every_counter_whole(self, width, line_count):
+        lines = [Text.from_markup(line).plain for line in summary_bar_lines(self.COUNTERS, width)]
+
+        assert len(lines) == line_count
+        assert max(display_width(line) for line in lines) <= width
+        assert [c for line in lines for c in line.split(SUMMARY_SEPARATOR)] == [Text.from_markup(c).plain for c in self.COUNTERS]
 
 
 class TestRepo:

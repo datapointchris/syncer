@@ -39,6 +39,7 @@ from syncer.output import ICON_PULL
 from syncer.output import ICON_WARN
 from syncer.output import console
 from syncer.output import emit_json
+from syncer.output import print_summary_bar
 from syncer.policy import Policy
 from syncer.report import DEFAULT_JITTER_SECONDS
 from syncer.report import DEFAULT_JOBS
@@ -209,7 +210,7 @@ def print_summary_line(counts: dict[str, int]) -> None:
     if counts['stale_tags']:
         noun = 'tag' if counts['stale_tags'] == 1 else 'tags'
         parts.append(f'[blue]{ICON_DOT}  {counts["stale_tags"]} stale {noun} origin moved[/blue]')
-    console.print('  │  '.join(parts))
+    print_summary_bar(parts)
 
 
 def repo_json(report: RepoBranchReport) -> dict:

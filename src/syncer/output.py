@@ -21,6 +21,7 @@ from typing import Any
 import typer
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
 
 # highlight=False globally: Rich's automatic highlighting colors anything that looks like a
 # number or a path, which turns a report of branch names and commit counts into confetti.
@@ -94,6 +95,36 @@ def status_line(icon: str, name: str, msg: str, color: str, branch: str | None =
     if room < 1:
         return f'[{color}]{prefix.rstrip()}[/{color}]\n    {tail}'
     return f'[{color}]{prefix}{"_" * room}[/{color}] {tail}'
+
+
+SUMMARY_SEPARATOR = '  │  '
+
+
+def summary_bar_lines(counters: list[str], width: int) -> list[str]:
+    """Pack a summary bar's counters into lines no wider than `width`.
+
+    A line breaks only between two counters, and the separator sits only between counters on one
+    line. Left to the terminal, the bar wraps wherever the width runs out: mid-counter, or after a
+    separator that then dangles at the line's end.
+    """
+    separator_width = display_width(SUMMARY_SEPARATOR)
+    lines: list[list[str]] = []
+    used = 0
+    for counter in counters:
+        counter_width = display_width(Text.from_markup(counter).plain)
+        if lines and used + separator_width + counter_width <= width:
+            lines[-1].append(counter)
+            used += separator_width + counter_width
+        else:
+            lines.append([counter])
+            used = counter_width
+    return [SUMMARY_SEPARATOR.join(line) for line in lines]
+
+
+def print_summary_bar(counters: list[str]) -> None:
+    """Print the counters at the width the terminal reports, which Rich takes as 80 where none does."""
+    for line in summary_bar_lines(counters, console.width):
+        console.print(line)
 
 
 def examples_epilog(*examples: tuple[str, str]) -> str:

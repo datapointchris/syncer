@@ -27,6 +27,7 @@ from syncer.output import TALLY_TEXT
 from syncer.output import Tally
 from syncer.output import console
 from syncer.output import emit_json
+from syncer.output import print_summary_bar
 from syncer.policy import Action
 from syncer.report import DEFAULT_JITTER_SECONDS
 from syncer.report import DEFAULT_JOBS
@@ -171,7 +172,7 @@ def print_summary_line(summary: RunSummary) -> None:
     ):
         if count:
             parts.append(f'[{TALLY_COLOR[tally]}]{icon}  {count} {TALLY_TEXT[tally]}[/{TALLY_COLOR[tally]}]')
-    console.print('  │  '.join(parts))
+    print_summary_bar(parts)
 
 
 def run_sync(
