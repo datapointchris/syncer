@@ -49,6 +49,21 @@ policy_app = typer.Typer(
 # before trusting `apply` across thirty repos.
 DEFAULT_MATRIX_BRANCH = 'main'
 
+
+def require_known_policy(policies: dict[str, Policy], name: str) -> Policy:
+    """The policy called `name`, or exit 2 naming every policy this machine resolves.
+
+    Every command that takes a policy name answers an unknown one here, so `policy show`,
+    `policy rules`, `check -p` and `apply -p` give one error, one hint and one exit code.
+    """
+    policy = policies.get(name)
+    if policy is None:
+        error(f'unknown policy {name!r}')
+        hint(f'known policies: {", ".join(sorted(policies))}')
+        raise typer.Exit(2)
+    return policy
+
+
 # The three roles a branch can hold — (label, is_default, is_current) — which is the other half of
 # what decide() reads. Modifiers (dirty, stashed) are deliberately absent: they are execute-time
 # gates, never decision inputs, and decide() is invariant to them.
@@ -157,12 +172,7 @@ def policy_rules(
     """
     tool_config = load_tool_config()
     policies = resolve_policies(tool_config)
-    resolved_name = name or tool_config.default_policy or 'standard'
-    policy = policies.get(resolved_name)
-    if policy is None:
-        error(f'unknown policy {resolved_name!r}')
-        hint(f'known policies: {", ".join(sorted(policies))}')
-        raise typer.Exit(2)
+    policy = require_known_policy(policies, name or tool_config.default_policy or 'standard')
 
     rows = rule_rows(policy, branch)
     if as_json:
@@ -369,11 +379,7 @@ def policy_show(
     """
     tool_config = load_tool_config()
     policies = resolve_policies(tool_config)
-    policy = policies.get(name)
-    if policy is None:
-        error(f'unknown policy {name!r}')
-        hint(f'known policies: {", ".join(sorted(policies))}')
-        raise typer.Exit(2)
+    policy = require_known_policy(policies, name)
 
     matrix = decision_matrix(policy, branch)
     # Protection matches on the branch name alone, so it applies to all three role columns

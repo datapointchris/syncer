@@ -16,11 +16,13 @@ from pyselfupdate.typercmd import run_update
 
 from syncer.commands.config_cmd import config_app
 from syncer.commands.policy_cmd import policy_app
+from syncer.commands.policy_cmd import require_known_policy
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import load_tool_config
 from syncer.config import repo_for
 from syncer.config import resolve_config
+from syncer.config import resolve_policies
 from syncer.config import resolve_registry
 from syncer.doctor import doctor_exit_code
 from syncer.doctor import render_doctor
@@ -139,12 +141,17 @@ INTERRUPTED_EXIT_CODE = 130
 
 def run(*, apply: bool, per_branch: bool, policy: str | None, jobs: int, repos_file: Path | None, as_json: bool, verbose: bool) -> None:
     """Both verbs are the same run; only whether it writes and how it is grouped differ."""
+    tool_config = load_tool_config()
+    # Checked before any repo is touched: an unknown --policy would otherwise reach every repo as
+    # its own error and be recorded as a run with the whole registry in issues.
+    if policy:
+        require_known_policy(resolve_policies(tool_config), policy)
     try:
         with hold_run_lock():
             if per_branch:
                 reports = report_branches(
                     resolve_config(repos_file),
-                    load_tool_config(),
+                    tool_config,
                     cli_policy=policy,
                     apply=apply,
                     jobs=jobs,
@@ -155,7 +162,7 @@ def run(*, apply: bool, per_branch: bool, policy: str | None, jobs: int, repos_f
                 syncer_config, repos_path = resolve_registry(repos_file)
                 reports = run_sync(
                     syncer_config,
-                    load_tool_config(),
+                    tool_config,
                     events_file(repos_path, repos_file),
                     cli_policy=policy,
                     apply=apply,

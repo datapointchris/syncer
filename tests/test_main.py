@@ -221,6 +221,13 @@ class TestExitCodesAndJson:
         assert payload['repos'][0]['status'] == 'unverified'
         assert payload['failures'][0]['stderr']
 
+    def test_an_unknown_policy_flag_exits_two_and_records_no_run(self, tmp_path, monkeypatch):
+        """A run under a policy that does not exist measured nothing, so it must not reach `stats`."""
+        repo = self._healthy_repo(tmp_path)
+        registry = self._registry(tmp_path, [{'name': 'api', 'path': str(repo)}])
+        assert self._run(registry, monkeypatch, tmp_path, 'check', '-p', 'nosuch').exit_code == 2
+        assert not list((tmp_path / 'state').glob('*.jsonl'))
+
     def test_branches_json_carries_per_branch_state(self, tmp_path, monkeypatch):
         repo = self._healthy_repo(tmp_path)
         registry = self._registry(tmp_path, [{'name': 'api', 'path': str(repo)}])
