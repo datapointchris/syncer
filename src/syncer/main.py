@@ -366,9 +366,9 @@ def issues(
 
     console.print()
     if issues_found == 0:
-        # Names what was actually checked. 'All repos healthy.' claimed a verdict this command
-        # never measures — it reads the registry against the filesystem and never looks at sync
-        # state, so it printed a clean bill of health for repos `check` was calling untidy.
+        # Names what was checked and no more. This command reads the registry against the
+        # filesystem and never looks at sync state, so a verdict on the repos' health would
+        # contradict `check` for any repo that is untidy.
         console.print('[blue] Registry matches the filesystem. Run [cyan]syncer check[/cyan] for sync state.[/blue]')
         return
     console.print(f'[yellow] {issues_found} issue(s) found.[/yellow]')

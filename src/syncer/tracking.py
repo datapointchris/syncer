@@ -76,8 +76,8 @@ RepoStatus = Literal[
     'not_git',
     'no_remote',
     'path_mismatch',
-    # 'we tried and git rejected it' — folded into 'missing' before, which made it
-    # indistinguishable in history from a repo nobody had got round to cloning.
+    # 'we tried and git rejected it', kept apart from 'missing' so history tells a failed clone
+    # from a repo nobody has got round to cloning.
     'clone_failed',
     # A repo whose state could not be measured. Distinct from 'issues', which means the state
     # was read and is untidy.
@@ -96,8 +96,8 @@ class BranchSnapshot(BaseModel):
     is_current: bool = False
     action: str | None = None
     outcome: str | None = None
-    # git's stderr for a failed outcome. Dropped before, so history recorded that a push failed
-    # but never why — and by the time anyone looks, the run is long gone.
+    # git's stderr for a failed outcome, so history records why a push failed as well as that it
+    # did. By the time anyone looks, the run is long gone.
     outcome_message: str | None = None
 
 
@@ -106,10 +106,10 @@ class RepoSnapshot(BaseModel):
     path: str
     # `str`, not RepoStatus, deliberately. The vocabulary below is the *write* contract, checked
     # by mypy where snapshots are built; a closed Literal here is a *read* contract, and it makes
-    # every older syncer choke on a stream a newer one wrote — adding one status member was
-    # enough to make the previous release refuse to read its own history file. An append-only
-    # record read across versions has to tolerate values it does not know; stats.py already
-    # falls through to the raw string for anything it does not recognize.
+    # every older syncer choke on a stream a newer one wrote, so one new status member would make
+    # the release before it refuse its own history file. An append-only record read across
+    # versions has to tolerate values it does not know; stats.py falls through to the raw string
+    # for anything it does not recognize.
     status: str
     branch: str | None = None
     uncommitted: int = 0

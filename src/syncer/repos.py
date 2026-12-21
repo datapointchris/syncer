@@ -45,9 +45,8 @@ def parse_git_version(text: str) -> tuple[int, int] | None:
 class GitFailure:
     """A git call that failed, kept so the reason can reach the user.
 
-    The habit this exists to break: every accessor below used to convert a non-zero exit into a
-    benign-looking value ([] branches, (0,0) counts, a clean tree), which is how a repo whose
-    fetch died still reported `synced`.
+    Every accessor below returns one of these rather than a benign-looking value ([] branches,
+    (0,0) counts, a clean tree), because a repo whose fetch died would otherwise report `synced`.
     """
 
     argv: tuple[str, ...]
@@ -481,8 +480,8 @@ class Repo:
         """(ahead, behind) commit counts of `branch` vs `upstream`, or None if git could not say.
 
         None rather than (0, 0): the counts feed primary_from_counts, which reads (0, 0) as
-        SYNCED — so a missing remote-tracking ref after a failed fetch used to make a repo that
-        had never reached its remote report as fully in sync.
+        SYNCED. A missing remote-tracking ref after a failed fetch would then report a repo that
+        never reached its remote as fully in sync.
         """
         result = self._git('rev-list', '--left-right', '--count', f'{branch}...{upstream}')
         if result.returncode != 0:

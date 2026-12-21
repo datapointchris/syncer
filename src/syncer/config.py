@@ -45,23 +45,20 @@ DEFAULT_REPOS_FILE = CONFIG_DIR / 'repos.json'
 # changes behavior (stale-repo warnings restart) rather than merely costing a recompute.
 STATE_DIR = xdg_state_home() / 'syncer'
 
-# Where run history lived before the state move. Swept by migrate_legacy_events().
+# A data directory that may still hold run history. migrate_legacy_events() moves it into STATE_DIR.
 LEGACY_DATA_DIR = Path.home() / '.local' / 'share' / 'syncer'
 
 # Two pairs, deliberately: STARTER_* is what `config init` writes, TEMPLATE_* is what
 # `config example` prints.
 #
-# These were one pair, on the reasoning that the annotated example a user reads should be
-# byte-for-byte the file `init` writes. That conflated *teaching* with *scaffolding*, and the cost
-# was observed rather than theoretical: `init` shipped a `[policies.laptop]` block that
-# `policy list` renders indistinguishably from a built-in, a `[repo_overrides]` entry for a repo
-# nobody has, and three fake repos — so the very first `syncer` run printed three `would clone`
-# lines for repos that never existed, teaching a new user on run one that this tool's output is
-# noise. A scaffold should have nothing in it to delete.
+# The two teach and scaffold, and those pull apart. An example earns its place by showing every
+# option, so it holds a custom policy, a repo override and sample repos. A scaffold has nothing in
+# it to delete: a sample policy would list beside the built-ins as if it were one, and a sample
+# repo would make the first `syncer` run report a clone of a repo that does not exist.
 #
-# The invariant's actual purpose — a template cannot drift from the schema — survives, because the
-# round-trip test in test_config_cmd.py parses all four back into their models, and the
-# discoverability test still asserts every PrimaryState and Action appears in TEMPLATE_TOOL_CONFIG.
+# Neither can drift from the schema. The round-trip test in test_config_cmd.py parses all four
+# back into their models, and the discoverability test asserts every PrimaryState and Action
+# appears in TEMPLATE_TOOL_CONFIG.
 
 STARTER_TOOL_CONFIG = """\
 # syncer tool config — machine-local. Every option, annotated: syncer config example config
@@ -486,11 +483,10 @@ def parse_tool_config(raw: dict[str, Any]) -> ToolConfig:
     Policies are built one at a time so a bad rule reports which policy it is in — pydantic's
     own error names only `rules`, which is no help in a file holding several.
 
-    A key syncer does not read is refused, the way one inside a `policies` table already was.
-    The top level was the half that mattered and the half left open: `repos_file` was renamed to
-    `repos_registry` on 2026-08-13, and until this a machine still carrying the old spelling read
-    as a machine that had declared nothing — syncer fell to its own data directory and reported an
-    empty registry, which is indistinguishable from having one.
+    A key syncer does not read is refused, at the top level as inside a `policies` table. A
+    misspelt or retired key would otherwise read as a setting left unset. For `repos_registry`
+    that means falling back to the default registry and reporting it empty, which looks exactly
+    like a machine that has no repos.
     """
     unknown = sorted(set(raw) - TOOL_CONFIG_KEYS)
     if unknown:
@@ -659,17 +655,14 @@ def registry_location(tool_config: ToolConfig, override: Path | None = None) -> 
     Takes an already-loaded ToolConfig so `config validate` can resolve the registry from the
     config it just parsed and diagnosed, instead of loading the same broken file a second time.
 
-    Every rung is syncer's own, and syncer reads no variable that is not prefixed `SYNCER_`. An
-    unprefixed $REPOS_JSON used to sit between the config key and the default, so that a machine
-    could name the shared registry once for every tool that reads it. It came out because it was
-    exported from ~/.env, which a process that sources no profile never sees: run the way a
-    systemd timer runs it, the variable was absent and the tool resolved a default registry that
-    was not there. The rung was empty in exactly the unattended runs it existed to serve, and
-    config.toml is already the machine layer — it reaches every process.
+    Every rung is syncer's own, and syncer reads no variable that is not prefixed `SYNCER_`. The
+    machine's registry belongs in config.toml rather than in a variable, because a variable
+    exported from a shell profile is absent from a process that sources none, such as one a
+    systemd timer starts. config.toml reaches every process.
 
-    The variable that replaced it sits *above* the config rather than below, because the layers
-    answer different questions: the variable is this shell and the config is this machine. A
-    one-off run against another registry should not need the config edited and put back.
+    The variable sits *above* the config rather than below, because the layers answer different
+    questions: the variable is this shell and the config is this machine. A one-off run against
+    another registry should not need the config edited and put back.
     """
     if override is not None:
         return RegistryLocation(override.expanduser(), 'the --repos-file flag')
