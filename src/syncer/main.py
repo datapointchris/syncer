@@ -570,7 +570,7 @@ def setup_demo_repos(base: Path) -> SyncerConfig:
 
 
 @app.command(
-    rich_help_panel='Examples',
+    rich_help_panel='Inspect',
     epilog=examples_epilog(
         ('syncer demo', 'see every status syncer reports, against throwaway repos it builds and deletes'),
     ),
