@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import shlex
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from syncer.execute import ACTION_DOCS
@@ -16,6 +20,24 @@ from syncer.remedy import remedy_for
 
 REPO = '/home/u/repos/thing'
 WORKTREE = '/home/u/.worktrees/thing/feature'
+# A legal branch name that a shell would read as a substitution, a second command and an open quote.
+HOSTILE = """x$(touch pwned);'"y"""
+
+# git as a shell function: each call prints its argv NUL-separated on a line of its own, and
+# `rev-parse` answers with the name it was asked about, so a merge subject shows what reached it.
+GIT_THAT_PRINTS_ITS_ARGV = """git() {
+  if [ "$1" = rev-parse ]; then printf '%s' "$3"; return; fi
+  printf '%s\\0' "$@"; printf '\\n'
+}
+"""
+
+
+def pasted_into_bash(commands: tuple[str, ...], cwd: Path) -> list[list[str]]:
+    """The argv of each git call when the lines are pasted into bash, the way a reader runs them."""
+    result = subprocess.run(['bash', '-c', GIT_THAT_PRINTS_ITS_ARGV + '\n'.join(commands)], cwd=cwd, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return [line.rstrip('\0').split('\0') for line in result.stdout.splitlines()]
+
 
 # Every argv a remedy must never contain. The point of the module is that a report you paste from
 # cannot cost you work or change a commit's sha, and that only holds if it is asserted over the
@@ -69,7 +91,7 @@ class TestDivergedNamesTheRightBase:
     def test_a_branch_tracking_a_base_merges_the_base_in(self):
         state = branch_state(PrimaryState.DIVERGED, upstream='origin/main', worktree=WORKTREE)
         remedy = remedy_for(state, Action.REPORT, REPO, None, None)
-        assert remedy.commands == (f'cd {WORKTREE}', 'git merge --no-ff --log origin/main -m "chore: merge origin/main into feature"')
+        assert remedy.commands == (f'cd {WORKTREE}', "git merge --no-ff --log origin/main -m 'chore: merge origin/main into feature'")
         assert 'tracks origin/main, not origin/feature' in remedy_text(remedy)
 
     def test_a_branch_checked_out_nowhere_is_switched_to_before_the_base_merges_in(self):
@@ -87,7 +109,7 @@ class TestDivergedNamesTheRightBase:
         assert remedy.commands == (
             f'cd {REPO}',
             f'git switch --detach origin/{branch}',
-            f'git merge --no-ff --log {branch} -m "chore: merge commit $(git rev-parse --short=12 {branch}) into {branch}"',
+            f"git merge --no-ff --log {branch} -m 'chore: merge commit '\"$(git rev-parse --short=12 {branch})\"' into {branch}'",
             f'git push origin HEAD:{branch}',
             f'git switch {branch}',
             f'git merge --ff-only origin/{branch}',
@@ -201,10 +223,39 @@ class TestRefusalRemedies:
         branch underneath it is still diverged, and that is what the reader needs."""
         state = branch_state(PrimaryState.DIVERGED, upstream='origin/main', worktree=WORKTREE)
         remedy = remedy_for(state, Action.MERGE_PUSH, REPO, Refusal.NOT_CURRENT, None)
-        assert remedy.commands == (f'cd {WORKTREE}', 'git merge --no-ff --log origin/main -m "chore: merge origin/main into feature"')
+        assert remedy.commands == (f'cd {WORKTREE}', "git merge --no-ff --log origin/main -m 'chore: merge origin/main into feature'")
 
 
 class TestHonestyRules:
+    @pytest.mark.parametrize(
+        ('primary', 'expected'),
+        [
+            (PrimaryState.AHEAD, [['push', 'origin', HOSTILE]]),
+            (PrimaryState.GONE, [['branch', '-d', HOSTILE]]),
+            (
+                PrimaryState.DIVERGED,
+                [
+                    ['switch', '--detach', f'origin/{HOSTILE}'],
+                    # The subject's commit is read by rev-parse, which the stub answers with the name it got.
+                    ['merge', '--no-ff', '--log', HOSTILE, '-m', f'chore: merge commit {HOSTILE} into {HOSTILE}'],
+                    ['push', 'origin', f'HEAD:{HOSTILE}'],
+                    ['switch', HOSTILE],
+                    ['merge', '--ff-only', f'origin/{HOSTILE}'],
+                ],
+            ),
+        ],
+    )
+    def test_a_name_holding_shell_syntax_reaches_git_as_one_argument(self, primary, expected, tmp_path):
+        """git allows `$`, `;`, `(` and quotes in a branch name, and the reader pastes these lines
+        into a shell. Each reaches git as the argv syncer meant, with the name whole, and the shell
+        runs nothing the name spells."""
+        worktree = tmp_path / 'work trees'
+        worktree.mkdir()
+        state = branch_state(primary, branch=HOSTILE, upstream=f'origin/{HOSTILE}', worktree=str(worktree))
+        commands = remedy_for(state, Action.REPORT, REPO, None, None).commands
+        assert pasted_into_bash(commands, tmp_path) == expected
+        assert not list(tmp_path.rglob('pwned'))
+
     def test_no_remedy_can_lose_work(self):
         """Honesty rule 2, over the whole table rather than string by string. Invariant 1 governs
         what syncer runs; nothing is gained by that if the report tells you to force by hand."""
@@ -220,7 +271,7 @@ class TestHonestyRules:
                             None,
                         )
                         for command in remedy.commands:
-                            tokens = command.split()
+                            tokens = shlex.split(command)
                             assert not DESTRUCTIVE & set(tokens), (primary, action, reason, command)
                             assert not any(token.startswith('+') for token in tokens), (primary, action, reason, command)
 

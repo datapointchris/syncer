@@ -33,6 +33,7 @@ The honesty rules, which are testable statements rather than intentions:
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 
 from syncer.execute import ACTION_DOCS
@@ -41,6 +42,7 @@ from syncer.execute import Refusal
 from syncer.policy import MECHANISM_ACTIONS
 from syncer.policy import Action
 from syncer.policy import BranchState
+from syncer.policy import MergePlan
 from syncer.policy import PrimaryState
 from syncer.policy import merge_plan
 from syncer.policy import tracks_own_remote
@@ -65,11 +67,39 @@ class Remedy:
 def in_directory(directory: str, *commands: str) -> tuple[str, ...]:
     """The directory once, then the commands as you would type them standing in it.
 
-    Honesty rule 3 wants every command anchored somewhere; `git -C <dir>` anchored each one
-    separately and repeated the path on every line, which is what a reader has to look past to
-    see the command. One `cd` says the same thing once.
+    Honesty rule 3 wants every command anchored somewhere. One `cd` names the directory once, where
+    `git -C <dir>` on each line would repeat a path the reader has to look past to see the command.
     """
-    return (f'cd {directory}', *commands)
+    return (f'cd {shlex.quote(directory)}', *commands)
+
+
+def shell_line(*argv: str) -> str:
+    """One command line that a shell splits back into exactly `argv`.
+
+    Branch names, upstreams and paths come from the repo, and git allows a branch name to hold
+    `$`, `;`, `(` and quotes. Each word is quoted, so a pasted line runs git with that name as
+    one argument rather than running whatever the name spells.
+    """
+    return ' '.join(shlex.quote(word) for word in argv)
+
+
+# Stands in the merge subject where it names the commit it lands, so merge_message can replace it.
+LANDED = '\x00'
+
+
+def merge_message(plan: MergePlan, branch: str) -> str:
+    """The merge subject as one shell word.
+
+    Where the subject names the landed commit, that part is a command substitution reading the
+    branch's head when the line runs, because a commit made after the report would otherwise go
+    unnamed. The branch inside the substitution is quoted like any other argument, and the rest of
+    the subject is quoted around it, so nothing taken from the repo is ever read by the shell.
+    """
+    before, marker, after = plan.subject(branch, LANDED).partition(LANDED)
+    if not marker:
+        return shlex.quote(before)
+    landed = f'"$(git rev-parse --short=12 {shlex.quote(branch)})"'
+    return shlex.quote(before) + landed + (shlex.quote(after) if after else '')
 
 
 def diverged(state: BranchState, where: str) -> Remedy:
@@ -81,31 +111,35 @@ def diverged(state: BranchState, where: str) -> Remedy:
     """
     plan = merge_plan(state)
     branch = state.branch
-    landed = f'$(git rev-parse --short=12 {branch})'
-    merge = f'git merge --no-ff --log {plan.second} -m "{plan.subject(branch, landed)}"'
+    merge = f'{shell_line("git", "merge", "--no-ff", "--log", plan.second, "-m")} {merge_message(plan, branch)}'
     if plan.onto_remote:
         return Remedy(
             commands=in_directory(
                 where,
-                f'git switch --detach {plan.first}',
+                shell_line('git', 'switch', '--detach', plan.first),
                 merge,
-                f'git push origin HEAD:{branch}',
-                f'git switch {branch}',
-                f'git merge --ff-only {plan.first}',
+                shell_line('git', 'push', 'origin', f'HEAD:{branch}'),
+                shell_line('git', 'switch', branch),
+                shell_line('git', 'merge', '--ff-only', plan.first),
             ),
             notes=(
                 f'merges your {state.ahead} commit(s) into {plan.first} with its head first, so no commit on either side changes',
                 'and the push needs no force.',
             ),
         )
-    switch = (f'git switch {branch}',) if not state.is_current and state.worktree is None else ()
+    switch = (shell_line('git', 'switch', branch),) if not state.is_current and state.worktree is None else ()
     return Remedy(
         commands=in_directory(where, *switch, merge),
         notes=(
             f'{state.branch} tracks {plan.second}, not origin/{state.branch} — so this is your work sitting on a base that moved,',
-            f'not two machines disagreeing. Publish it separately with: git push -u origin {state.branch}',
+            f'not two machines disagreeing. Publish it separately with: {shell_line("git", "push", "-u", "origin", state.branch)}',
         ),
     )
+
+
+def fast_forward_to(upstream: str | None) -> str:
+    """`git merge --ff-only` onto the upstream, or onto git's own configured one where none is known."""
+    return shell_line('git', 'merge', '--ff-only', *((upstream,) if upstream else ()))
 
 
 def state_remedy(state: BranchState, where: str) -> Remedy:
@@ -114,20 +148,20 @@ def state_remedy(state: BranchState, where: str) -> Remedy:
         return diverged(state, where)
     if state.primary is PrimaryState.AHEAD:
         if tracks_own_remote(state):
-            return Remedy(commands=in_directory(where, f'git push origin {state.branch}'))
+            return Remedy(commands=in_directory(where, shell_line('git', 'push', 'origin', state.branch)))
         return Remedy(
-            commands=in_directory(where, f'git push -u origin {state.branch}'),
+            commands=in_directory(where, shell_line('git', 'push', '-u', 'origin', state.branch)),
             notes=(f'{state.branch} tracks {state.upstream}, so this publishes it under its own name and retargets it there.',),
         )
     if state.primary is PrimaryState.BEHIND:
-        return Remedy(commands=in_directory(where, f'git merge --ff-only {state.upstream or ""}'))
+        return Remedy(commands=in_directory(where, fast_forward_to(state.upstream)))
     if state.primary is PrimaryState.NO_UPSTREAM:
-        return Remedy(commands=in_directory(where, f'git push -u origin {state.branch}'))
+        return Remedy(commands=in_directory(where, shell_line('git', 'push', '-u', 'origin', state.branch)))
     if state.primary is PrimaryState.GONE:
         # -d, never -D. syncer uses -D behind a guard that proves the target holds the work by
         # ancestry or patch equivalence; run by hand there is no such guard, and -d is git's own.
         return Remedy(
-            commands=in_directory(where, f'git branch -d {state.branch}'),
+            commands=in_directory(where, shell_line('git', 'branch', '-d', state.branch)),
             notes=('-d refuses unless the work is merged, which is the check syncer runs for itself before using -D.',),
         )
     if state.primary is PrimaryState.DETACHED:
@@ -172,7 +206,11 @@ def worktree_checkout(state: BranchState, action: Action, repo_path: str) -> Rem
     """
     if action is Action.DELETE_LOCAL:
         return Remedy(
-            commands=in_directory(repo_path, f'git worktree remove {state.worktree or ""}', f'git branch -d {state.branch}'),
+            commands=in_directory(
+                repo_path,
+                shell_line('git', 'worktree', 'remove', *((state.worktree,) if state.worktree else ())),
+                shell_line('git', 'branch', '-d', state.branch),
+            ),
             notes=(
                 f'{state.branch} is merged, but the worktree at {state.worktree} still holds the ref, which git will not delete.',
                 'Neither command can lose work: `git worktree remove` refuses a tree with modified or untracked files,',
@@ -180,7 +218,7 @@ def worktree_checkout(state: BranchState, action: Action, repo_path: str) -> Rem
             ),
         )
     return Remedy(
-        commands=in_directory(state.worktree or repo_path, f'git merge --ff-only {state.upstream or ""}'),
+        commands=in_directory(state.worktree or repo_path, fast_forward_to(state.upstream)),
         notes=(f'{state.branch} is checked out at {state.worktree} — run it there, where the tree moves with the ref.',),
     )
 
@@ -222,7 +260,7 @@ def refusal_remedy(reason: Refusal, state: BranchState, action: Action, repo_pat
             else f'git keeps no reflog of {state.upstream} here, so syncer cannot tell whether origin removed any of these.'
         )
         return Remedy(
-            commands=in_directory(where, f'git log --oneline {state.upstream or ""}..{state.branch}'),
+            commands=in_directory(where, shell_line('git', 'log', '--oneline', f'{state.upstream or ""}..{state.branch}')),
             notes=(why, 'The log lists every commit only this branch holds. Which of them belong on origin is yours to decide.'),
         )
     if reason is Refusal.MERGE_CONFLICT:
@@ -242,7 +280,7 @@ def refusal_remedy(reason: Refusal, state: BranchState, action: Action, repo_pat
         return Remedy(
             notes=(
                 f'the merge target does not provably hold {state.branch}, by ancestry or by patch equivalence.',
-                f'in {where}, `git log --oneline <target>..{state.branch}` is what deleting it would lose.',
+                f'in {where}, `git log --oneline <target>..{shlex.quote(state.branch)}` is what deleting it would lose.',
             ),
         )
     if reason is Refusal.NO_MERGE_TARGET:

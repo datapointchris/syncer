@@ -870,10 +870,14 @@ def shorten_home(text: str) -> str:
     half-copied. That is not hypothetical: it cost a leading `git`, and the shell then found a
     different `worktree` on PATH and reported the subcommand as invalid.
 
+    A remedy quotes a path holding a character the shell would read, and a `~` inside quotes is
+    not expanded, so a quoted path keeps the `~/` outside its opening quote.
+
     Display only. Nothing joins on these strings, and the paths the guards use are resolved from
     git at write time.
     """
-    return text.replace(f'{Path.home()}/', '~/')
+    home = f'{Path.home()}/'
+    return text.replace(f"'{home}", "~/'").replace(home, '~/')
 
 
 def render_remedy(remedy: Remedy) -> None:
