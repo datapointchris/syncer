@@ -100,8 +100,8 @@ RUN_COUNTERS = (
     # The repos `apply` clears without you, apart from "need you", so that number is only yours.
     RunCounter(lambda summary: summary.pending, TALLY_TEXT[Tally.TO_SYNC], TALLY_COLOR[Tally.TO_SYNC], ICON_MOVE),
     RunCounter(lambda summary: summary.issues, TALLY_TEXT[Tally.NEEDS_YOU], TALLY_COLOR[Tally.NEEDS_YOU], ICON_WARN),
-    # Apart from "need you": syncer could not find out whether there is work, which is not the
-    # same as finding that there is.
+    # Apart from "need you", because not finding out whether there is work is not the same as
+    # finding that there is.
     RunCounter(lambda summary: summary.failed, TALLY_TEXT[Tally.UNVERIFIED], TALLY_COLOR[Tally.UNVERIFIED], ICON_ERR),
 )
 
