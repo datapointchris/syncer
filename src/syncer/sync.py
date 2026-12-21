@@ -15,16 +15,8 @@ from pathlib import Path
 
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
-from syncer.output import ICON_DOWNLOAD
-from syncer.output import ICON_ERR
-from syncer.output import ICON_MOVE
-from syncer.output import ICON_OK
-from syncer.output import ICON_PULL
-from syncer.output import ICON_PUSH
 from syncer.output import ICON_WARN
-from syncer.output import TALLY_COLOR
-from syncer.output import TALLY_TEXT
-from syncer.output import Tally
+from syncer.output import RUN_COUNTERS
 from syncer.output import console
 from syncer.output import emit_json
 from syncer.output import print_summary_bar
@@ -149,30 +141,15 @@ def run_summary(snapshots: list[RepoSnapshot]) -> RunSummary:
 
 
 def print_summary_line(summary: RunSummary) -> None:
-    parts = [f'[green]{ICON_OK}  {summary.synced} synced[/green]']
-    if summary.cloned:
-        parts.append(f'[green]{ICON_DOWNLOAD}  {summary.cloned} cloned[/green]')
-    if summary.pulled:
-        parts.append(f'[green]{ICON_PULL}  {summary.pulled} pulled[/green]')
-    if summary.pushed:
-        parts.append(f'[green]{ICON_PUSH}  {summary.pushed} pushed[/green]')
-    if summary.pull_pushed:
-        parts.append(f'[green]{ICON_MOVE}  {summary.pull_pushed} pull+pushed[/green]')
     # Worded from the shared table, so a counter cannot be spelled one way here and another in
     # the live display that was counting the same run seconds earlier.
-    for tally, icon, count in (
-        # Cyan and worded as syncer's job, not yours: these are the repos `apply` clears without
-        # you, and counting them under "need attention" alongside a dirty tree is what made the
-        # number unactionable — you could not tell how much of it was actually yours to do.
-        (Tally.TO_SYNC, ICON_MOVE, summary.pending),
-        (Tally.NEEDS_YOU, ICON_WARN, summary.issues),
-        # Red and separate from `need you`: yellow reads as "there is work to do", when the truth
-        # is that syncer could not find out whether there is.
-        (Tally.UNVERIFIED, ICON_ERR, summary.failed),
-    ):
-        if count:
-            parts.append(f'[{TALLY_COLOR[tally]}]{icon}  {count} {TALLY_TEXT[tally]}[/{TALLY_COLOR[tally]}]')
-    print_summary_bar(parts)
+    print_summary_bar(
+        [
+            f'[{counter.color}]{counter.icon}  {count} {counter.text}[/{counter.color}]'
+            for counter in RUN_COUNTERS
+            if (count := counter.count(summary)) or counter.always_shown
+        ]
+    )
 
 
 def run_sync(

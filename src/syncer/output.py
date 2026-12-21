@@ -15,13 +15,19 @@ from __future__ import annotations
 
 import inspect
 import json
+from collections.abc import Callable
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.text import Text
+
+if TYPE_CHECKING:
+    from syncer.tracking import RunSummary
 
 # highlight=False globally: Rich's automatic highlighting colors anything that looks like a
 # number or a path, which turns a report of branch names and commit counts into confetti.
@@ -69,6 +75,35 @@ TALLY_COLOR = {
     Tally.NEEDS_YOU: 'yellow',
     Tally.UNVERIFIED: 'red',
 }
+
+
+class RunCounter(NamedTuple):
+    """One counter of a run's summary, worded and colored the same wherever a run is shown."""
+
+    count: Callable[[RunSummary], int]
+    text: str
+    color: str
+    icon: str
+    # Printed at zero too, so a run that moved nothing still reads as a count rather than a blank.
+    always_shown: bool = False
+
+
+# Every RunSummary counter, in the order a run is read: what is settled, what syncer moved, then
+# what is left. The summary line and `stats` both iterate this, so a counter shows on both or on
+# neither, under one word.
+RUN_COUNTERS = (
+    RunCounter(lambda summary: summary.synced, 'synced', 'green', ICON_OK, always_shown=True),
+    RunCounter(lambda summary: summary.cloned, 'cloned', 'green', ICON_DOWNLOAD),
+    RunCounter(lambda summary: summary.pulled, 'pulled', 'green', ICON_PULL),
+    RunCounter(lambda summary: summary.pushed, 'pushed', 'green', ICON_PUSH),
+    RunCounter(lambda summary: summary.pull_pushed, 'pull+pushed', 'green', ICON_MOVE),
+    # The repos `apply` clears without you, apart from "need you", so that number is only yours.
+    RunCounter(lambda summary: summary.pending, TALLY_TEXT[Tally.TO_SYNC], TALLY_COLOR[Tally.TO_SYNC], ICON_MOVE),
+    RunCounter(lambda summary: summary.issues, TALLY_TEXT[Tally.NEEDS_YOU], TALLY_COLOR[Tally.NEEDS_YOU], ICON_WARN),
+    # Apart from "need you": syncer could not find out whether there is work, which is not the
+    # same as finding that there is.
+    RunCounter(lambda summary: summary.failed, TALLY_TEXT[Tally.UNVERIFIED], TALLY_COLOR[Tally.UNVERIFIED], ICON_ERR),
+)
 
 ALL_ICONS = {ICON_OK, ICON_WARN, ICON_ERR, ICON_DOWNLOAD, ICON_PULL, ICON_PUSH, ICON_MOVE}
 

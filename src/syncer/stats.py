@@ -10,6 +10,7 @@ from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.config import repo_for
 from syncer.output import LINE_WIDTH
+from syncer.output import RUN_COUNTERS
 from syncer.output import console
 from syncer.report import screen_label
 from syncer.tracking import RepoSnapshot
@@ -283,18 +284,9 @@ def show_recent_runs(events: list[SyncRunEvent]) -> None:
 
     for event in sorted_events[:10]:
         date_str = event.timestamp.strftime('%b %d  %H:%M')
-        parts = []
-        if event.summary.synced:
-            parts.append(f'{event.summary.synced} synced')
-        if event.summary.cloned:
-            parts.append(f'{event.summary.cloned} cloned')
-        if event.summary.pulled:
-            parts.append(f'{event.summary.pulled} pulled')
-        if event.summary.pushed:
-            parts.append(f'{event.summary.pushed} pushed')
-        if event.summary.issues:
-            parts.append(f'{event.summary.issues} issues')
-        summary = ', '.join(parts)
+        summary = ', '.join(
+            f'{count} {counter.text}' for counter in RUN_COUNTERS if (count := counter.count(event.summary)) or counter.always_shown
+        )
         console.print(f'  {date_str}   {summary}')
 
 
