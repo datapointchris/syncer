@@ -110,11 +110,41 @@ ignore = [
     "SIM108",  # ternary operator — often less readable
 ]
 
+# Every subprocess goes through repos.run_command, which a Ctrl-C can abort and which never opens a
+# credential prompt. A direct call is refused where it is written; the files allowed one are
+# named below, each by itself.
+extend-select = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess.run".msg = "run it through syncer.repos.run_command"
+"subprocess.Popen".msg = "run it through syncer.repos.run_command"
+"subprocess.call".msg = "run it through syncer.repos.run_command"
+"subprocess.check_call".msg = "run it through syncer.repos.run_command"
+"subprocess.check_output".msg = "run it through syncer.repos.run_command"
+"os.system".msg = "run it through syncer.repos.run_command"
+
 [tool.ruff.lint.isort]
 force-single-line = true
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
+# The door itself.
+"src/syncer/repos.py" = ["TID251"]
+# The editor `config edit` opens has to own the terminal, so it cannot run with run_command's
+# captured output and non-interactive environment.
+"src/syncer/commands/config_cmd.py" = ["TID251"]
+# Tests that build git fixtures, or run git beside syncer to check what it did.
+"tests/cloned_repos.py" = ["TID251"]
+"tests/test_classify.py" = ["TID251"]
+"tests/test_config_cmd.py" = ["TID251"]
+"tests/test_doctor.py" = ["TID251"]
+"tests/test_execute.py" = ["TID251"]
+"tests/test_fetch.py" = ["TID251"]
+"tests/test_main.py" = ["TID251"]
+"tests/test_remedy.py" = ["TID251"]
+"tests/test_report.py" = ["TID251"]
+"tests/test_repos.py" = ["TID251"]
+"tests/test_sync.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-import-conventions]
 banned-from = ["datetime", "pyspark.sql.functions", "pyspark.sql.types"]

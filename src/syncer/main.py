@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib.metadata
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Annotated
@@ -40,9 +39,11 @@ from syncer.report import DEFAULT_JOBS
 from syncer.report import exit_code_for
 from syncer.report import report_branches
 from syncer.report import screen_label
+from syncer.repos import GIT_TIMEOUT_SECONDS
 from syncer.repos import find_repo_in_search_paths
 from syncer.repos import find_untracked_repos
 from syncer.repos import origin_mismatch
+from syncer.repos import run_command
 from syncer.run_lock import hold_run_lock
 from syncer.stats import show_stats
 from syncer.sync import run_sync
@@ -462,7 +463,8 @@ def update(
 
 
 def git(path: Path, *args: str) -> None:
-    subprocess.run(['git', *args], cwd=path, capture_output=True, text=True)  # nosec B607
+    """Run one demo setup step in `path`. A step that fails leaves its repo showing a different state."""
+    run_command(['git', *args], cwd=path, timeout=GIT_TIMEOUT_SECONDS)
 
 
 def setup_demo_repos(base: Path) -> SyncerConfig:
@@ -471,9 +473,9 @@ def setup_demo_repos(base: Path) -> SyncerConfig:
     def make_repo(name: str) -> Path:
         bare = base / 'remotes' / f'{name}.git'
         bare.mkdir(parents=True)
-        subprocess.run(['git', 'init', '--bare', str(bare)], capture_output=True)  # nosec B607
+        git(base, 'init', '--bare', str(bare))
         repo = base / 'repos' / name
-        subprocess.run(['git', 'clone', str(bare), str(repo)], capture_output=True)  # nosec B607
+        git(base, 'clone', str(bare), str(repo))
         git(repo, 'config', 'user.email', 'demo@syncer')
         git(repo, 'config', 'user.name', 'Demo')
         (repo / 'README.md').write_text(f'# {name}\n')
@@ -505,7 +507,7 @@ def setup_demo_repos(base: Path) -> SyncerConfig:
     make_repo('behind-repo')
     second = base / 'second-clone'
     bare = base / 'remotes' / 'behind-repo.git'
-    subprocess.run(['git', 'clone', str(bare), str(second)], capture_output=True)  # nosec B607
+    git(base, 'clone', str(bare), str(second))
     git(second, 'config', 'user.email', 'demo@syncer')
     git(second, 'config', 'user.name', 'Demo')
     (second / 'update.txt').write_text('remote change\n')
@@ -537,7 +539,7 @@ def setup_demo_repos(base: Path) -> SyncerConfig:
     # 8. No remote
     no_remote = base / 'repos' / 'no-remote-repo'
     no_remote.mkdir(parents=True)
-    subprocess.run(['git', 'init', str(no_remote)], capture_output=True)  # nosec B607
+    git(base, 'init', str(no_remote))
     git(no_remote, 'config', 'user.email', 'demo@syncer')
     git(no_remote, 'config', 'user.name', 'Demo')
     (no_remote / 'README.md').write_text('# no remote\n')
