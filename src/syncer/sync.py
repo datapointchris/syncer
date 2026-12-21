@@ -15,12 +15,13 @@ from pathlib import Path
 
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
+from syncer.execute import ACTION_DOCS
+from syncer.execute import Direction
 from syncer.output import ICON_WARN
 from syncer.output import RUN_COUNTERS
 from syncer.output import console
 from syncer.output import emit_json
 from syncer.output import print_summary_bar
-from syncer.policy import Action
 from syncer.report import DEFAULT_JITTER_SECONDS
 from syncer.report import DEFAULT_JOBS
 from syncer.report import RepoBranchReport
@@ -64,15 +65,24 @@ def operation_status(report: RepoBranchReport) -> RepoStatus:
     No completed action means nothing ran, i.e. a `check`: the actions are decided and
     unobstructed but still pending. Recording one of the past-tense statuses there would put a
     mutation that never happened into the history that `stats` reads back.
+
+    The status is read off the directions ACTION_DOCS declares for each completed action, so an
+    action added to the menu is counted by what it declares rather than by a list kept here.
     """
     acted = {row.action for row in report.rows if row.outcome is not None and row.outcome.status == 'done'}
     if not acted:
         return 'pending'
-    if Action.MERGE_PUSH in acted or (acted & {Action.FAST_FORWARD, Action.PULL_FF, Action.FF_REF} and Action.PUSH in acted):
+    moved = frozenset[Direction]().union(*(ACTION_DOCS[action].directions for action in acted))
+    if Direction.PULL in moved and Direction.PUSH in moved:
         return 'pull_pushed'
-    if Action.PUSH in acted:
+    if Direction.PUSH in moved:
         return 'pushed'
-    return 'pulled'
+    if Direction.PULL in moved:
+        return 'pulled'
+    # Nothing moved between a branch and origin: only actions that carry no commits completed,
+    # such as deleting a branch whose upstream is gone. At this severity syncer owned every row,
+    # so the repo is in sync, and a past-tense status would record a pull or push that never ran.
+    return 'synced'
 
 
 def repo_status(report: RepoBranchReport) -> RepoStatus:

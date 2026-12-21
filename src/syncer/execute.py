@@ -426,6 +426,18 @@ MUTATING_ACTIONS: frozenset[Action] = frozenset(MUTATORS)
 TREE_INDEPENDENT = frozenset({Action.FF_REF, Action.DELETE_LOCAL})
 
 
+class Direction(StrEnum):
+    """A way an action carries commits between a local branch and origin."""
+
+    PULL = 'pull'  # origin's commits into the local branch
+    PUSH = 'push'  # local commits onto origin
+
+
+NEITHER: frozenset[Direction] = frozenset()
+PULLS = frozenset({Direction.PULL})
+PUSHES = frozenset({Direction.PUSH})
+
+
 class ActionDoc(NamedTuple):
     """What `syncer policy actions show` renders for one action.
 
@@ -444,6 +456,9 @@ class ActionDoc(NamedTuple):
     refuses: tuple[Refusal, ...]
     never: str | None
     applies_to: frozenset[PrimaryState]
+    # Which way a completed run of the action carries commits, read by the status run history
+    # records. Required, so a new action says whether it pulls, pushes, both or neither.
+    directions: frozenset[Direction]
 
 
 # Every Action, with the record `policy actions show` prints. The refusal strings are the ones the
@@ -457,6 +472,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(),
         never=None,
         applies_to=frozenset(PrimaryState),
+        directions=NEITHER,
     ),
     Action.REPORT: ActionDoc(
         summary='surface the branch and change nothing',
@@ -464,6 +480,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(),
         never=None,
         applies_to=frozenset(PrimaryState),
+        directions=NEITHER,
     ),
     Action.PROMPT: ActionDoc(
         summary='ask before acting (not implemented; reports)',
@@ -471,6 +488,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(),
         never=None,
         applies_to=frozenset(PrimaryState),
+        directions=NEITHER,
     ),
     Action.FAST_FORWARD: ActionDoc(
         summary='advance a branch to its upstream, wherever it is checked out',
@@ -484,6 +502,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         ),
         never='creates a merge commit, or moves a branch the upstream is not strictly ahead of',
         applies_to=frozenset({PrimaryState.BEHIND}),
+        directions=PULLS,
     ),
     Action.PULL_FF: ActionDoc(
         summary='fast-forward the checked-out branch (mechanism)',
@@ -491,6 +510,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(Refusal.NOT_CURRENT, Refusal.NO_UPSTREAM, Refusal.DIRTY_TREE, Refusal.NOT_STRICTLY_BEHIND),
         never='creates a merge commit — --ff-only means git refuses rather than merging',
         applies_to=frozenset({PrimaryState.BEHIND}),
+        directions=PULLS,
     ),
     Action.FF_WORKTREE: ActionDoc(
         summary='fast-forward a branch a linked worktree holds, inside it (mechanism)',
@@ -498,6 +518,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(Refusal.NO_WORKTREE, Refusal.WORKTREE_DIRTY, Refusal.NO_UPSTREAM, Refusal.NOT_STRICTLY_BEHIND),
         never='writes the ref from outside the worktree, which would leave that index describing a commit it no longer points at',
         applies_to=frozenset({PrimaryState.BEHIND}),
+        directions=PULLS,
     ),
     Action.FF_REF: ActionDoc(
         summary='fast-forward a branch that is not checked out (mechanism)',
@@ -505,6 +526,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(Refusal.IS_CURRENT, Refusal.WORKTREE_CHECKOUT, Refusal.NO_UPSTREAM, Refusal.NOT_STRICTLY_BEHIND),
         never='moves a ref any working tree has checked out — this one or a linked worktree, which git itself does not check here',
         applies_to=frozenset({PrimaryState.BEHIND}),
+        directions=PULLS,
     ),
     Action.PUSH: ActionDoc(
         summary='publish local commits to the existing upstream',
@@ -518,6 +540,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         ),
         never='force-pushes, or pushes a branch that is behind — no --force argv is ever constructed',
         applies_to=frozenset({PrimaryState.AHEAD}),
+        directions=PUSHES,
     ),
     Action.MERGE_PUSH: ActionDoc(
         summary='merge the branch with its upstream, and publish the merge where the upstream is its own remote',
@@ -541,6 +564,9 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
             'half-made — a conflict is found before anything is written'
         ),
         applies_to=frozenset({PrimaryState.DIVERGED}),
+        # Counted as both even where the branch tracks a base and nothing is published, because
+        # history records the repo's status, not which plan the merge took.
+        directions=PULLS | PUSHES,
     ),
     Action.SET_UPSTREAM_PUSH: ActionDoc(
         summary='publish a branch with no upstream, and set one',
@@ -548,6 +574,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         refuses=(Refusal.HAS_UPSTREAM, Refusal.DIRTY_TREE),
         never='retargets an upstream that already exists',
         applies_to=frozenset({PrimaryState.NO_UPSTREAM}),
+        directions=PUSHES,
     ),
     Action.DELETE_LOCAL: ActionDoc(
         summary='remove a local branch whose upstream is gone',
@@ -566,6 +593,7 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
             'equivalence, never inferred from the remote branch having been deleted'
         ),
         applies_to=frozenset({PrimaryState.GONE}),
+        directions=NEITHER,
     ),
 }
 

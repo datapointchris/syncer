@@ -1,13 +1,20 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from syncer.breaker import Trip
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.diagnose import Cause
+from syncer.execute import Outcome
 from syncer.output import Tally
+from syncer.policy import Action
+from syncer.policy import BranchState
+from syncer.policy import PrimaryState
 from syncer.report import LIFECYCLE_STYLE
+from syncer.report import BranchRow
 from syncer.report import RepoBranchReport
 from syncer.report import attention_tally
 from syncer.report import gather_reports
@@ -15,6 +22,7 @@ from syncer.repos import GitFailure
 from syncer.sync import FAILED_STATUSES
 from syncer.sync import ISSUE_STATUSES
 from syncer.sync import LIFECYCLE_TO_STATUS
+from syncer.sync import operation_status
 from syncer.sync import repo_status
 from syncer.sync import run_sync
 from syncer.sync import snapshot
@@ -51,8 +59,8 @@ class TestRepoStatus:
         assert repo_status(RepoBranchReport(label='r', path='~/r', error='unknown policy')) == 'issues'
 
     def test_a_rejected_clone_is_not_recorded_as_never_tried(self):
-        """Both mapped to 'missing' before, so history could never distinguish 'git said no'
-        from 'nobody has got round to it' — and by then the run is long gone."""
+        """History tells 'git said no' from 'nobody has got round to it', because by the time
+        anyone asks, the run is long gone."""
         assert repo_status(lifecycle_report('clone_failed')) == 'clone_failed'
         assert repo_status(lifecycle_report('would_clone')) == 'missing'
 
@@ -67,8 +75,8 @@ class TestRepoStatus:
         assert repo_status(report) == 'unverified'
 
     def test_a_check_run_records_pending_not_a_mutation_it_never_made(self, tmp_path):
-        """severity OPERATION now happens in `check` too — the actions are decided and nothing
-        would refuse them. Reusing 'pulled' there would write a mutation into the history that
+        """severity OPERATION happens in `check` too — the actions are decided and nothing
+        would refuse them. Recording 'pulled' there would write a mutation into the history that
         `stats` reads back as fact."""
         repo_path = make_cloned_repo(tmp_path, 'behind')
         second = tmp_path / 'second'
@@ -90,6 +98,28 @@ class TestRepoStatus:
         report = gather_reports(config, ToolConfig(), jitter=0.0)[0]
         assert report.origin_mismatch is None
         assert repo_status(report) == 'pending'
+
+    @pytest.mark.parametrize(
+        ('actions', 'status'),
+        [
+            ({Action.FAST_FORWARD}, 'pulled'),
+            ({Action.SET_UPSTREAM_PUSH}, 'pushed'),
+            ({Action.FF_WORKTREE, Action.PUSH}, 'pull_pushed'),
+            ({Action.DELETE_LOCAL}, 'synced'),
+        ],
+    )
+    def test_an_applied_run_records_which_way_its_actions_moved_commits(self, actions, status):
+        """History records what the completed actions did between the branches and origin, and
+        never a pull or push that no action made."""
+        rows = [
+            BranchRow(
+                state=BranchState(branch=action.value, primary=PrimaryState.BEHIND),
+                action=action,
+                outcome=Outcome(branch=action.value, action=action, status='done'),
+            )
+            for action in actions
+        ]
+        assert operation_status(RepoBranchReport(label='r', path='~/r', name='r', rows=rows)) == status
 
     def test_every_lifecycle_status_has_a_tracking_status(self):
         """A key in one map and not the other is a KeyError at repo_status, on a run that has
