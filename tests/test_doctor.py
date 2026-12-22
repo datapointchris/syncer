@@ -20,7 +20,6 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr('syncer.config.TOOL_CONFIG_PATH', config_dir / 'config.toml')
     monkeypatch.setattr('syncer.doctor.STATE_DIR', tmp_path / 'state')
     monkeypatch.setattr('syncer.config.DEFAULT_REPOS_FILE', config_dir / 'repos.json')
-    monkeypatch.setattr('syncer.doctor.DEFAULT_REPOS_FILE', config_dir / 'repos.json')
     return config_dir
 
 

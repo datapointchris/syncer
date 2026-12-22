@@ -30,9 +30,9 @@ from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.config import get_repos_file_path
 from syncer.config import init_registry
-from syncer.config import init_registry_command
 from syncer.config import init_tool_config
 from syncer.config import load_tool_config
+from syncer.config import missing_registry_exits
 from syncer.config import parse_registry
 from syncer.config import parse_tool_config
 from syncer.config import read_tool_config
@@ -513,10 +513,8 @@ def validate_tool_config(problems: list[str]) -> ToolConfig:
 def validate_registry(location: RegistryLocation, tool_config: ToolConfig, problems: list[str]) -> None:
     registry_path = location.path
     if not registry_path.exists():
-        problems.append(
-            f'{registry_path}{registry_source_note(location.source)}: no such file'
-            f' — create one with `{init_registry_command(registry_path, location.source)}`'
-        )
+        missing = f'{registry_path}{registry_source_note(location.source)}: no such file'
+        problems.append('\n    → '.join([missing, *missing_registry_exits(registry_path, location.source)]))
         return
 
     try:

@@ -360,11 +360,8 @@ def load_repos_file(path: Path, source: str | None = None) -> SyncerConfig:
     """
     if not path.exists():
         error(f'Repo registry not found: {path}{registry_source_note(source)}')
-        hint(f'Create an empty one there with: {init_registry_command(path, source)}')
-        # When something explicitly chose the path, creating a registry there is only half the
-        # menu — a machine that was never going to have that path wants the other half.
-        if source:
-            hint(f'Or drop {source} to fall back to {DEFAULT_REPOS_FILE}')
+        for way_out in missing_registry_exits(path, source):
+            hint(f'  → {way_out}')
         sys.exit(1)
     try:
         config = parse_registry(json.loads(path.read_text()))
@@ -646,6 +643,16 @@ def init_registry_command(path: Path, source: str | None) -> str:
     if source is None:
         return 'syncer config init registry'
     return f'syncer config init registry -c {shlex.quote(str(path))}'
+
+
+def missing_registry_exits(path: Path, source: str | None) -> list[str]:
+    """What to do about a registry that is not at `path`, one line each, for every command that finds it so.
+
+    When something explicitly chose the path, creating a registry there is only half the menu. A
+    machine that was never going to have that path wants the other half.
+    """
+    create = f'create an empty one there: {init_registry_command(path, source)}'
+    return [create, f'or drop {source} to fall back to {DEFAULT_REPOS_FILE}'] if source else [create]
 
 
 def registry_location(tool_config: ToolConfig, override: Path | None = None) -> RegistryLocation:

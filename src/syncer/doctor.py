@@ -29,14 +29,13 @@ from pathlib import Path
 
 from rich.markup import escape
 
-from syncer.config import DEFAULT_REPOS_FILE
 from syncer.config import STATE_DIR
 from syncer.config import TEMPLATE_REGISTRY
 from syncer.config import TOOL_CONFIG_PATH
 from syncer.config import ConfigError
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
-from syncer.config import init_registry_command
+from syncer.config import missing_registry_exits
 from syncer.config import parse_registry
 from syncer.config import parse_tool_config
 from syncer.config import read_tool_config
@@ -162,10 +161,7 @@ def registry_loads(path: Path, source: str | None) -> tuple[Check, SyncerConfig 
                 'registry',
                 Status.FAIL,
                 f'no registry at {path}{registry_source_note(source)}',
-                hints=[
-                    f'create one there: {init_registry_command(path, source)}',
-                    *([f'or drop {source} to fall back to {DEFAULT_REPOS_FILE}'] if source else []),
-                ],
+                hints=missing_registry_exits(path, source),
             ),
             None,
         )
