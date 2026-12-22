@@ -110,8 +110,9 @@ def main(
     repo may have moved or gone missing, and [bold]doctor[/bold] when this machine may not run
     syncer at all.
 
-    check, apply and fetch cover every registry repo that is not retired, dormant ones included —
-    wider than the registry's own [bold]active[/bold]. [bold]doctor[/bold] counts them by status.
+    check, apply, fetch, issues and stats cover every registry repo that is not retired, dormant
+    ones included — wider than the registry's own [bold]active[/bold]. [bold]doctor[/bold] counts
+    them by status.
     """
     # Never raises and never prints an error; the notice is deferred to exit so
     # it lands after the command's own output. `syncer update` is the only place
@@ -300,7 +301,7 @@ def issues(
         rows = [issue.as_json() for issue in found]
         emit_json({'issues': rows})
         raise typer.Exit(1 if rows else 0)
-    if not syncer_config.repos and not syncer_config.search_paths:
+    if not syncer_config.unretired_repos() and not syncer_config.search_paths:
         note_no_repo_covered(syncer_config)
         return
 

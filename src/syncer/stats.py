@@ -114,7 +114,7 @@ def show_summary(events: list[SyncRunEvent]) -> None:
 
 def show_commits_graph(config: SyncerConfig, tool_config: ToolConfig) -> None:
     rows: list[tuple[str, int]] = []
-    for repo_config in config.repos:
+    for repo_config in config.unretired_repos():
         path = Path(repo_config.path).expanduser()
         if not path.exists() or not (path / '.git').is_dir():
             continue
@@ -147,7 +147,7 @@ def show_commits_graph(config: SyncerConfig, tool_config: ToolConfig) -> None:
 
 def show_repo_age(config: SyncerConfig, tool_config: ToolConfig) -> None:
     rows: list[tuple[str, int]] = []
-    for repo_config in config.repos:
+    for repo_config in config.unretired_repos():
         path = Path(repo_config.path).expanduser()
         if not path.exists() or not (path / '.git').is_dir():
             continue
@@ -271,13 +271,13 @@ def parse_commit_date(date: str | None) -> dt.datetime | None:
 
 
 def repo_rows(config: SyncerConfig, tool_config: ToolConfig, events: list[SyncRunEvent]) -> list[RepoRow]:
-    """Every registry repo, the most recently committed to first."""
+    """Every unretired repo, the most recently committed to first."""
     latest: dict[str, RepoSnapshot] = {}
     if events:
         latest = {snap.path: snap for snap in max(events, key=lambda e: e.timestamp).repos}
 
     rows = []
-    for repo_config in config.repos:
+    for repo_config in config.unretired_repos():
         path = Path(repo_config.path).expanduser()
         clone = repo_for(repo_config, config, tool_config) if (path / '.git').is_dir() else None
         last_commit = clone.last_commit_date if clone else None

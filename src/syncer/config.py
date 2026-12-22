@@ -298,6 +298,11 @@ class SyncerConfig(BaseModel):
         still falls behind its remote. This is wider than the registry's own `active`."""
         return [repo for repo in self.repos if repo.status != 'retired']
 
+    def registered_paths(self) -> set[Path]:
+        """Every path an entry claims, a retired one's included. A retired clone still on disk is
+        neither untracked nor another repo that moved."""
+        return {Path(repo.path).expanduser() for repo in self.repos}
+
 
 class ToolConfig(BaseModel):
     """Machine-local tool config from ~/.config/syncer/config.toml.

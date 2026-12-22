@@ -148,6 +148,11 @@ class TestIssuesMasterCheck:
         assert result.exit_code == 0
         assert json.loads(result.stdout) == {'issues': []}
 
+    def test_a_retired_clone_is_neither_checked_nor_untracked(self, tmp_path, monkeypatch):
+        retired = [{'name': 'work-repo', 'path': str(tmp_path / 'work-repo'), 'status': 'retired'}]
+        registry = self._registry(tmp_path, repos=retired, search_paths=[str(tmp_path)])
+        assert json.loads(self._run_issues(registry, monkeypatch, tmp_path).stdout) == {'issues': []}
+
     def test_a_path_holding_no_repo_is_reported(self, tmp_path, monkeypatch):
         """Setting a machine up seeds gitignored files into repo paths before anything is cloned.
         Skipping those would give an all-clear to a box holding no repos."""
@@ -234,7 +239,14 @@ class TestExitCodesAndJson:
 
     @pytest.mark.parametrize(
         ('args', 'retired'),
-        [(('check',), False), (('check', '--per-branch'), False), (('fetch',), False), (('issues',), False), (('check',), True)],
+        [
+            (('check',), False),
+            (('check', '--per-branch'), False),
+            (('fetch',), False),
+            (('issues',), False),
+            (('check',), True),
+            (('issues',), True),
+        ],
     )
     def test_a_run_that_covers_no_repo_reports_nothing_on_stdout(self, args, retired, tmp_path, monkeypatch):
         """A green count of 0 there would read as an all-clear for repos nobody looked at."""

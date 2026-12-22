@@ -647,7 +647,7 @@ def gather_reports(
         jitter=jitter,
         include_lifecycle=include_lifecycle,
         search_paths=[Path(p).expanduser() for p in config.search_paths],
-        claimed_paths={Path(rc.path).expanduser() for rc in repos},
+        claimed_paths=config.registered_paths(),
         breaker=HostBreaker(),
     )
     return run_pool(repos, worker, jobs, show_progress)

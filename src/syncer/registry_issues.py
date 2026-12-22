@@ -63,9 +63,9 @@ class RegistryIssue:
 def find_registry_issues(config: SyncerConfig, tool_config: ToolConfig) -> Iterator[RegistryIssue]:
     """Yield each issue as it is found, so a report over many repos prints as it goes."""
     search_paths = [Path(p).expanduser() for p in config.search_paths]
-    claimed_paths = {Path(rc.path).expanduser() for rc in config.repos}
+    claimed_paths = config.registered_paths()
 
-    for repo_config in config.repos:
+    for repo_config in config.unretired_repos():
         path = Path(repo_config.path).expanduser()
         name = repo_config.name
         label = screen_label(repo_config)
@@ -106,7 +106,7 @@ def find_registry_issues(config: SyncerConfig, tool_config: ToolConfig) -> Itera
         if config.owns_branch_naming and is_ours and repo.default_branch == 'master':
             yield RegistryIssue(IssueKind.USING_MASTER, name, repo_config.path, label, is_fork=repo.is_fork)
 
-    known_paths = {Path(r.path).expanduser().resolve() for r in config.repos}
+    known_paths = {path.resolve() for path in claimed_paths}
     excluded = {Path(p).expanduser().resolve() for p in config.exclude_paths}
     for search_path in search_paths:
         for found in find_untracked_repos(search_path, known_paths, excluded):
