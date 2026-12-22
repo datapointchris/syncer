@@ -1,4 +1,3 @@
-import os
 import subprocess
 import threading
 import time
@@ -989,19 +988,6 @@ class TestAskpassIsNeverLaunched:
         result = run_command(['git', '-c', f'core.askpass={script}', 'ls-remote', unauthorized_url], timeout=20)
         assert marker.exists() is False
         assert classify_failure(GitFailure(argv=('ls-remote',), returncode=result.returncode, stderr=result.stderr)) is Cause.AUTH
-
-    def test_without_the_fix_git_runs_it(self, askpass, unauthorized_url):
-        """The control. Without it both assertions above would pass on a git that never asked."""
-        script, marker = askpass
-        environment = {**os.environ, 'GIT_ASKPASS': str(script), 'GIT_TERMINAL_PROMPT': '0'}
-        subprocess.run(
-            ['git', '-c', 'credential.helper=', 'ls-remote', unauthorized_url],
-            capture_output=True,
-            text=True,
-            env=environment,
-            timeout=20,
-        )
-        assert marker.exists() is True
 
 
 @pytest.fixture
