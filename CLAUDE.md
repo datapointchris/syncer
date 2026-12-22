@@ -495,7 +495,10 @@ both halves.
 `task setup` makes a fresh checkout runnable, `task test` runs the suite, `task lint` runs the
 read-only checks and `task format` applies ruff's rewrites. `task` alone lists the rest.
 
-There is one test module per source module under `tests/`. `test_policy.py` holds the exhaustive
+A source module's tests sit in the module of the same name under `tests/`, except for `output.py`,
+`registry_issues.py` and `run_lock.py`. `test_repos.py` covers `output.py`'s status line and summary
+bar, and `test_main.py` covers `registry_issues.py` through `syncer issues`. No test asserts on the
+run lock; `conftest.py` only points it at a temp file. `test_policy.py` holds the exhaustive
 primary-state × policy truth table, which is only possible because `decide()` is pure. Releases
 come from python-semantic-release off conventional commits. The notes go in the GitHub release
 body, and there is no changelog file.
