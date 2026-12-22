@@ -126,7 +126,7 @@ def build_fetch_report(
     before = repo.remote_refs()
     if before is None:
         return unfetched(repo, label, repo_config, 'cannot read this repo (git failed)', policy_name)
-    failure = refresh_remote(repo, policy)
+    failure = refresh_remote(repo, policy, remotes)
     if failure is not None:
         breaker.record_failure(repo.contacted_url, failure)
         return unfetched(repo, label, repo_config, 'fetch failed', policy_name)

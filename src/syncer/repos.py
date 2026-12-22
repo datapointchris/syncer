@@ -9,6 +9,7 @@ import subprocess
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cache
 from functools import cached_property
 from itertools import batched
 from pathlib import Path
@@ -27,14 +28,17 @@ TIMEOUT_RETURNCODE = 124
 # leaves every branch state below it measured against refs nobody refreshed. Its stderr matches no
 # diagnosis, so it can never be mistaken for a fact about the remote.
 ABORTED_RETURNCODE = 130
-# The measuring fetch touches no tag. `--no-prune-tags` drops the tag refspec `fetch.pruneTags`
-# adds, which is the one that refuses a tag origin moved; `--no-tags` drops auto-follow and tagOpt.
+# A fetch with these touches no tag, so no tag can fail it. `--no-prune-tags` drops the tag refspec
+# `fetch.pruneTags` adds, which is the one that refuses a tag origin moved; `--no-tags` drops
+# auto-follow and tagOpt.
 BRANCHES_ONLY = ('--no-tags', '--no-prune-tags')
 # git's line for a tag it refused to overwrite: ` ! [rejected]   v1   -> v1  (would clobber existing tag)`.
 MOVED_TAG = re.compile(r'^\s*!\s+\[rejected\]\s+(\S+)\s+->\s+\S+\s+\(would clobber existing tag\)', re.MULTILINE)
 
 # The first git with `merge-tree --write-tree`, which merge_push builds its merge with.
 MIN_GIT_VERSION = (2, 38)
+# The first git with `remote.<name>.followRemoteHEAD`. An older one ignores the setting silently.
+FOLLOW_REMOTE_HEAD_VERSION = (2, 48)
 GIT_VERSION = re.compile(r'git version (\d+)\.(\d+)')
 
 # Repos named in one GraphQL query, so a large registry stays well inside GitHub's query limits.
@@ -299,6 +303,13 @@ def run_command(args: list[str], *, cwd: Path | None = None, timeout: int) -> su
         # repo problem would fill the run's failure summary with the consequences of the Ctrl-C.
         return subprocess.CompletedProcess(args, returncode=ABORTED_RETURNCODE, stdout=stdout, stderr='aborted')
     return subprocess.CompletedProcess(args, returncode=process.returncode, stdout=stdout, stderr=stderr)
+
+
+@cache
+def fetch_repoints_head() -> bool:
+    """Whether this machine's git can repoint origin/HEAD inside a fetch. Asked once per process."""
+    version = parse_git_version(run_command(['git', '--version'], timeout=GIT_TIMEOUT_SECONDS).stdout)
+    return version is not None and version >= FOLLOW_REMOTE_HEAD_VERSION
 
 
 class Repo:
@@ -640,8 +651,24 @@ class Repo:
             return 0
         return int(result.stdout.strip())
 
-    def fetch(self) -> GitFailure | None:
+    def fetch_origin_whole(self, prune: bool) -> GitFailure | None:
+        """Branches, tags and origin/HEAD in one round trip. Needs a git with `fetch_repoints_head`.
+
+        A failure is returned without being recorded. It can be one refused tag beside branches that
+        all arrived, so the caller decides whether it is a fact about the repo.
+
+        The setting is passed with `-c` because only this call may have it. In the environment it
+        would reach `git remote` as well, and that would then list an origin in a repo without one.
+        """
+        argv = ('-c', 'remote.origin.followRemoteHEAD=always', 'fetch', *(('--prune',) if prune else ()), 'origin')
+        result = self._git(*argv, probe=True)
+        return None if result.returncode == 0 else GitFailure(argv=argv, returncode=result.returncode, stderr=result.stderr.strip())
+
+    def fetch(self, remote: str | None = None) -> GitFailure | None:
         """Refresh remote-tracking refs. Returns the failure, or None on success.
+
+        Without a `remote`, git picks the current branch's own. That is `.` for a branch tracking a
+        local one, and such a fetch succeeds without contacting anything.
 
         The return value is the measurement's validity: every branch state below is computed
         against these refs, so a caller that ignores it is reporting on stale or absent data.
@@ -657,22 +684,22 @@ class Repo:
         No tag is fetched here. A tag origin moved is refused, and a refusal exiting 1 would mark
         every branch unmeasured when every one of them was fetched; fetch_tags takes the tags after.
         """
-        result = self._git('fetch', *BRANCHES_ONLY)
+        result = self._git('fetch', *BRANCHES_ONLY, *((remote,) if remote else ()))
         return None if result.returncode == 0 else self.failures[-1]
 
-    def fetch_prune(self) -> GitFailure | None:
+    def fetch_prune(self, remote: str | None = None) -> GitFailure | None:
         """fetch --prune, so a deleted upstream branch classifies as gone rather than synced."""
-        result = self._git('fetch', '--prune', *BRANCHES_ONLY)
+        result = self._git('fetch', '--prune', *BRANCHES_ONLY, *((remote,) if remote else ()))
         return None if result.returncode == 0 else self.failures[-1]
 
-    def fetch_tags(self, prune: bool) -> None:
+    def fetch_tags(self, prune: bool, remote: str | None = None) -> None:
         """The fetch git's own config describes, run after the measuring one, for its tags.
 
         A probe, because its failure is not a measurement: a tag origin moved is named in
         `moved_tags`, and any other refusal is kept whole in `tag_fetch_error`. Neither is forced,
         so a local tag is never overwritten.
         """
-        result = self._git('fetch', *(('--prune',) if prune else ()), probe=True)
+        result = self._git('fetch', *(('--prune',) if prune else ()), *((remote,) if remote else ()), probe=True)
         if result.returncode == 0:
             return
         self.moved_tags = MOVED_TAG.findall(result.stderr)

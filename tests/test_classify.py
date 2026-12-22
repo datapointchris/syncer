@@ -223,6 +223,13 @@ class TestClassifyRepoRemediation:
         # After set-head --auto, default resolves to the real default (main), never 'master'.
         assert repo.default_branch == 'main'
 
+    def test_a_checkout_tracking_a_local_branch_still_measures_against_origin(self, cloned_repo, tmp_path):
+        """git's own choice of remote there is `.`, and that fetch succeeds without reaching origin."""
+        git(cloned_repo, 'checkout', '-b', 'topic', '--track', 'main')
+        second_clone_pushes(tmp_path)
+        states = {state.branch: state for state in classify_repo(make_repo(cloned_repo), BUILTIN_POLICIES['standard'])}
+        assert states['main'].behind == 1
+
     def test_original_master_incident_end_to_end(self, cloned_repo, tmp_path):
         """L5 regression — the 2026-07 incident that motivated this feature.
 

@@ -9,7 +9,7 @@ The decision logic is a pure function, so it is exhaustively testable without to
 
 | Stage | Module | Purity | Owns |
 | --- | --- | --- | --- |
-| Classify | `classify.py` | impure (git reads) | Turns real repo state into `BranchState` objects. Runs the read-side remediation (`fetch --prune` without tags, a best-effort tag fetch, then `git remote set-head origin --auto`) so a renamed default resolves before anything is classified. |
+| Classify | `classify.py` | impure (git reads) | Turns real repo state into `BranchState` objects. Runs the read-side remediation (a pruning fetch, the tags, and repointing `origin/HEAD`) so a renamed default resolves before anything is classified. |
 | Decide | `policy.py` | **pure** | `decide(state, policy) -> Action`. No git, no FS. A `BranchState` × a `Policy` maps to one action off a pre-vetted safe menu. Also holds the built-in policies. |
 | Execute | `execute.py` | impure (git writes) | The only place that mutates. Enforces the hard invariants (below) and refuses rather than forces. |
 | Report | `report.py` | impure (concurrency + render) | Runs classify→decide→(execute) per repo on a thread pool, sorts by attention, renders. |
@@ -35,11 +35,14 @@ report fully in sync. Three rules follow:
   is a claim about a branch, and none can be made. There is deliberately no
   `PrimaryState.UNKNOWN` — every policy's rule for it would be `report`, and a state name cannot
   carry git's stderr.
-- **The measuring fetch touches no tag.** It runs with `--no-tags --no-prune-tags`, because the
-  tag refspec `fetch.pruneTags` adds refuses a tag origin moved, and that refusal exits 1 after
-  every branch was fetched. A repo that moves a major tag on each release, such as a reusable
-  workflow's `v1`, would otherwise read as unmeasured on every box after every release.
-  `fetch_tags` then runs the fetch git's config describes as a probe. A moved tag lands in
+- **A tag never decides whether a repo was measured.** Where origin is the only remote and git is
+  2.48 or newer, `refresh_remote` starts with one fetch (`fetch_origin_whole`) that brings the
+  branches and tags and repoints `origin/HEAD`. The tag refspec `fetch.pruneTags` adds refuses a
+  tag origin moved, and that refusal exits 1 after every branch was fetched. A repo that moves a
+  major tag on each release, such as a reusable workflow's `v1`, would then read as unmeasured on
+  every box after every release. So unless `classify_failure` names the cause, a failed first
+  fetch is followed by the three calls every other repo gets: a fetch with
+  `--no-tags --no-prune-tags`, `fetch_tags` as a probe, and `set_head_auto`. A moved tag lands in
   `moved_tags`, any other refusal in `tag_fetch_error`, and both render like `remote_only`: shown
   by default, never a severity, never the exit code. Neither is forced, so a local tag is never
   overwritten.
@@ -460,7 +463,9 @@ credential is fine.
 
 Config is injected through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`, appended to the user's own,
 never through `-c` in argv. Not every git call is built in `Repo._git` — a clone and `doctor`'s
-`ls-remote` are not — so the environment is the only place that reaches all of them.
+`ls-remote` are not — so the environment is the only place that reaches all of them. The one
+exception is `fetch_origin_whole`'s `remote.origin.followRemoteHEAD`, which has to reach only that
+call: with it in the environment, `git remote` lists an origin in a repo that has none.
 
 **`breaker.py` stops asking a host that has already said no.** The first host-wide cause (`AUTH`,
 `HOST_KEY`, `DNS`) closes that host; `NETWORK` and `TIMEOUT` need `FLAKY_THRESHOLD` of them.

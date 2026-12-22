@@ -600,7 +600,7 @@ def build_repo_report(
     # Before classifying, not after: every branch state is measured against remote-tracking
     # refs, so a dead fetch invalidates the whole report rather than degrading it. Returning
     # here is also what refuses execution for this repo — no execute() call is constructed.
-    fetch_failure = refresh_remote(repo, policy)
+    fetch_failure = refresh_remote(repo, policy, remotes)
     if fetch_failure is not None:
         breaker.record_failure(repo.contacted_url, fetch_failure)
         return failed_report(repo, label, repo_config, 'fetch failed — sync state not verified against origin', policy_name)

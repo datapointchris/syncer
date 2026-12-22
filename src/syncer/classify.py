@@ -1,13 +1,14 @@
 """Impure half of the pipeline: turn real git state into BranchState objects.
 
-classify_repo() runs the read-side remediation the design calls for — fetch --prune
-plus `git remote set-head origin --auto` — so a renamed default resolves correctly and
+classify_repo() runs the read-side remediation the design calls for — a pruning fetch
+that also repoints origin/HEAD — so a renamed default resolves correctly and
 stale remote-tracking refs are gone before anything is classified. It performs no
 mutation of local branches; that is execute()'s job (a later slice).
 """
 
 from __future__ import annotations
 
+from syncer.diagnose import classify_failure
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
@@ -16,6 +17,7 @@ from syncer.repos import BranchTracking
 from syncer.repos import GitFailure
 from syncer.repos import Repo
 from syncer.repos import WorkingTree
+from syncer.repos import fetch_repoints_head
 
 
 class ClassifyError(Exception):
@@ -117,18 +119,34 @@ def branches_in_scope(
     return [tracked.short_name for tracked in tracking.values()]
 
 
-def refresh_remote(repo: Repo, policy: Policy) -> GitFailure | None:
+def refresh_remote(repo: Repo, policy: Policy, remotes: list[str] | None = None) -> GitFailure | None:
     """Run the read-side remediation, returning the fetch's failure if it had one.
 
     Split out of classify_repo so the caller can stop before classifying: every state below is
     measured against remote-tracking refs, so a dead fetch does not degrade the report, it
     invalidates it. set_head_auto's own failure is deliberately not escalated — it is
     remediation for a renamed default, not the measurement.
+
+    One fetch does it all where origin is the only remote and git can repoint origin/HEAD itself.
+    When that fetch fails for a cause diagnose names, the remote was not reached and three more
+    calls would each fail the same way. Any other failure may be one refused tag, so the branches
+    are then measured without tags. `remotes` is what the caller already read.
     """
-    failure = repo.fetch_prune() if policy.prune else repo.fetch()
+    remotes = repo.remotes() if remotes is None else remotes
+    # Named, because git's own choice is `.` on a branch that tracks a local one. With several
+    # remotes the choice stays git's.
+    remote = 'origin' if remotes == ['origin'] else None
+    if remote and fetch_repoints_head():
+        failure = repo.fetch_origin_whole(prune=policy.prune)
+        if failure is None:
+            return None
+        if classify_failure(failure) is not None:
+            repo.failures.append(failure)
+            return failure
+    failure = repo.fetch_prune(remote) if policy.prune else repo.fetch(remote)
     if failure is not None:
         return failure
-    repo.fetch_tags(prune=policy.prune)
+    repo.fetch_tags(prune=policy.prune, remote=remote)
     repo.set_head_auto()
     return None
 
