@@ -488,6 +488,12 @@ matching stream. **There is one stream per registry.** `find_stale_repos` scopes
 the most recent run, so a shared stream would make alternating registries hide each other's
 dirty-repo warnings. The legacy global `events.jsonl` is adopted once, by the default registry only.
 
+A run reads only the stream's last event. The stream grows with every run, so a run that read it
+whole would take longer each time. `RepoSnapshot.dirty_since` carries what the dirty-repo warning
+needs from one event to the next, and `dirty_since_after` is that one step. `stats` applies the
+same step to the whole history, so the two cannot disagree. A run falls back to the whole history
+when the last event will not parse, or when an older syncer wrote it without the field.
+
 The schema (`tracking.py`) evolves **additively**. Never make an existing snapshot field required.
 Add fields with defaults and keep the legacy-parse test in `test_tracking.py` green.
 

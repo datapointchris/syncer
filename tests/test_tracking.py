@@ -8,6 +8,7 @@ from syncer.tracking import RepoSnapshot
 from syncer.tracking import RepoStatus
 from syncer.tracking import RunSummary
 from syncer.tracking import SyncRunEvent
+from syncer.tracking import dirty_since_last_run
 from syncer.tracking import emit_event
 from syncer.tracking import events_file_for
 from syncer.tracking import find_stale_repos
@@ -250,6 +251,22 @@ class TestLegacyStateMigration:
         _, state_dir = dirs
         migrate_legacy_events(state_dir / 'repos-events.jsonl', adopt_global=True)
         assert not (state_dir / 'repos-events.jsonl').exists()
+
+
+class TestDirtySinceLastRun:
+    def test_the_last_run_answers_alone_unless_it_predates_the_field(self, tmp_path):
+        first = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+        later = first + dt.timedelta(days=2)
+        events_file = tmp_path / 'repos-events.jsonl'
+        without_field = make_snapshot(name='dirty', uncommitted=1, status='issues')
+        for timestamp in (first, later):
+            emit_event(make_event(repos=[without_field], timestamp=timestamp), events_file)
+        assert dirty_since_last_run(events_file) == {'~/code/dirty': first}
+
+        # An answer the earlier runs could not give shows that nothing before the last was read.
+        carried = make_snapshot(name='dirty', uncommitted=1, status='issues', dirty_since=first - dt.timedelta(days=9))
+        emit_event(make_event(repos=[carried, make_snapshot()], timestamp=later), events_file)
+        assert dirty_since_last_run(events_file) == {'~/code/dirty': carried.dirty_since}
 
 
 class TestFindStaleRepos:

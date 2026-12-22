@@ -41,9 +41,10 @@ from syncer.tracking import RepoSnapshot
 from syncer.tracking import RepoStatus
 from syncer.tracking import RunSummary
 from syncer.tracking import SyncRunEvent
+from syncer.tracking import dirty_since_after
+from syncer.tracking import dirty_since_last_run
 from syncer.tracking import emit_event
-from syncer.tracking import find_stale_repos
-from syncer.tracking import read_events
+from syncer.tracking import stale_repos
 
 LIFECYCLE_TO_STATUS: dict[str, RepoStatus] = {
     'would_clone': 'missing',
@@ -203,16 +204,19 @@ def run_sync(
         repos=snapshots,
         summary=summary,
     )
+    dirty_since = dirty_since_after(event, dirty_since_last_run(events_file))
+    for snap in event.repos:
+        snap.dirty_since = dirty_since.get(snap.path)
     emit_event(event, events_file)
 
-    stale = find_stale_repos(read_events(events_file))
+    stale = stale_repos(dirty_since)
     if as_json:
         # Built from the same snapshots the event stream records, so the JSON and the history
         # cannot disagree about what happened.
         emit_json(
             {
                 'summary': summary.model_dump(),
-                'repos': [snapshot.model_dump() for snapshot in snapshots],
+                'repos': [snap.model_dump(mode='json') for snap in event.repos],
                 'failures': failures_json(reports),
                 'stale': [{'path': path, 'days': days} for path, days in stale],
             }
