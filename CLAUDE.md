@@ -85,10 +85,11 @@ Two notions of "needs attention" in one report means neither gets trusted.
   from `MUTATORS`, never listed twice) defines "syncer will handle this".
 - **Icon from the state, color from the severity.** Only the benign tick can understate a
   severity, so it is the only icon `SEVERITY_ICON` substitutes.
-- **The action arrow renders only for a mutating action, on both surfaces.** `skip`, `report`
-  and `prompt` all mean "syncer changes nothing". `apply_line` defers to `branch_line` whenever
-  the action does not mutate. Such an action's `message` is still kept, since only an executed
-  run can know one.
+- **The action arrow renders only for a mutating action, with one exception under `apply`.**
+  `skip`, `report` and `prompt` all mean "syncer changes nothing". `apply_line` defers to
+  `branch_line` when the action does not mutate and its outcome has no `message`. A `message` is
+  drawn with an arrow, since only an executed run can know one. A `prompt` outcome always carries
+  one, so `apply` draws an arrow for it.
 
 The summary line splits the same way (`N to sync` in cyan vs `N need you` in yellow).
 `RepoStatus.pending` exists because a `check` run recording `pulled` would write a mutation that
