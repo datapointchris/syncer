@@ -36,6 +36,7 @@ from syncer.registry_issues import find_registry_issues
 from syncer.registry_issues import render_registry_issue
 from syncer.report import DEFAULT_JOBS
 from syncer.report import exit_code_for
+from syncer.report import note_no_repo_covered
 from syncer.report import report_branches
 from syncer.repos import GIT_TIMEOUT_SECONDS
 from syncer.repos import run_command
@@ -289,11 +290,15 @@ def issues(
 
     Exits 1 if any issue was found, with or without --json.
     """
-    found = find_registry_issues(resolve_config(repos_file), load_tool_config())
+    syncer_config = resolve_config(repos_file)
+    found = find_registry_issues(syncer_config, load_tool_config())
     if as_json:
         rows = [issue.as_json() for issue in found]
         emit_json({'issues': rows})
         raise typer.Exit(1 if rows else 0)
+    if not syncer_config.repos and not syncer_config.search_paths:
+        note_no_repo_covered(syncer_config)
+        return
 
     issues_found = 0
     console.print()

@@ -951,6 +951,19 @@ def render_tag_findings(report: RepoBranchReport) -> None:
             console.print(f'    {escape(line)}', soft_wrap=True)
 
 
+def note_no_repo_covered(config: SyncerConfig) -> None:
+    """Stands in for the report of a run whose registry holds no repo to cover.
+
+    A green count of 0 reads as an all-clear, and nothing was looked at. The exit code stays 0,
+    as `doctor` keeps it, because a person can leave a registry empty on purpose.
+    """
+    if config.repos:
+        hint(f'[yellow]{ICON_WARN}  every repo in the registry is retired, so this run covered none[/yellow]')
+        return
+    hint(f'[yellow]{ICON_WARN}  the registry lists no repos, so this run covered none[/yellow]')
+    hint('    → list the clones you already have: syncer config scan ~/code')
+
+
 def report_branches(
     config: SyncerConfig,
     tool_config: ToolConfig,
@@ -966,6 +979,9 @@ def report_branches(
     reports = gather_reports(config, tool_config, cli_policy, apply, jobs, jitter, show_progress=not as_json)
     if as_json:
         emit_json({'repos': [branch_json(report) for report in reports]})
+        return reports
+    if not config.unretired_repos():
+        note_no_repo_covered(config)
         return reports
     console.print()
     visible = visible_reports(reports, verbose)

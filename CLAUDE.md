@@ -388,7 +388,8 @@ Each all-clear names what it *measured*, never a verdict on the whole set. `doct
 
 **`exit_code_for` (`report.py`) is the one rule: exit 1 iff any report reaches
 `Severity.ERROR`.** WARNING stays 0, because `ahead` is the normal state of a machine somebody
-works on. `issues` exits 1 when it found any.
+works on. `issues` exits 1 when it found any. A registry with no repo to cover exits 0 with nothing on
+stdout, and `note_no_repo_covered` says so on stderr, because a green `0 synced` reads as an all-clear.
 
 `--json` (both verbs, either view) writes to **stdout**, and everything else goes to stderr. It
 reuses the `RepoSnapshot`/`RunSummary` models, so the JSON and the event stream agree by

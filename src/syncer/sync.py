@@ -30,6 +30,7 @@ from syncer.report import failures_json
 from syncer.report import gather_reports
 from syncer.report import hidden_count
 from syncer.report import is_unverified
+from syncer.report import note_no_repo_covered
 from syncer.report import render_failure_summary
 from syncer.report import render_hidden_note
 from syncer.report import render_report
@@ -179,7 +180,9 @@ def run_sync(
     snapshots = [snapshot(report) for report in reports]
     summary = run_summary(snapshots)
 
-    if not as_json:
+    if not as_json and not config.unretired_repos():
+        note_no_repo_covered(config)
+    elif not as_json:
         console.print()
         print_summary_line(summary)
         # The summary line is the count of everything; the rows below it are only the repos with

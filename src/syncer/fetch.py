@@ -46,6 +46,7 @@ from syncer.report import DEFAULT_JOBS
 from syncer.report import RepoBranchReport
 from syncer.report import Severity
 from syncer.report import failures_json
+from syncer.report import note_no_repo_covered
 from syncer.report import render_failure_summary
 from syncer.report import render_report
 from syncer.report import render_tag_findings
@@ -256,6 +257,9 @@ def run_fetch(
         emit_json(
             {'summary': summary_counts(reports), 'repos': [repo_json(report) for report in reports], 'failures': failures_json(reports)}
         )
+        return reports
+    if not config.unretired_repos():
+        note_no_repo_covered(config)
         return reports
     print_summary_line(summary_counts(reports))
     for report in visible_reports(reports, verbose):

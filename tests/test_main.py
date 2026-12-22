@@ -230,6 +230,17 @@ class TestExitCodesAndJson:
         assert payload['repos'][0]['branches'][0]['branch'] == 'main'
         assert payload['repos'][0]['branches'][0]['state'] == 'synced'
 
+    @pytest.mark.parametrize(
+        ('args', 'retired'),
+        [(('check',), False), (('check', '--per-branch'), False), (('fetch',), False), (('issues',), False), (('check',), True)],
+    )
+    def test_a_run_that_covers_no_repo_reports_nothing_on_stdout(self, args, retired, tmp_path, monkeypatch):
+        """A green count of 0 there would read as an all-clear for repos nobody looked at."""
+        repos = [{'name': 'old', 'path': str(tmp_path / 'old'), 'status': 'retired'}] if retired else []
+        result = self._run(self._registry(tmp_path, repos), monkeypatch, tmp_path, *args)
+        assert (result.exit_code, result.stdout) == (0, '')
+        assert result.stderr
+
     def test_stats_json_carries_each_clone_beside_what_the_last_run_recorded(self, tmp_path, monkeypatch):
         repo = self._healthy_repo(tmp_path)
         cloned = {'name': 'api', 'path': str(repo), 'clone_url': str(tmp_path / 'api.git')}
