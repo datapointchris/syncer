@@ -214,6 +214,8 @@ class TestExitCodesAndJson:
         assert payload['summary']['failed'] == 1
         assert payload['repos'][0]['status'] == 'unverified'
         assert payload['failures'][0]['stderr']
+        per_branch = self._run(registry, monkeypatch, tmp_path, 'check', '--per-branch', '--json')
+        assert json.loads(per_branch.stdout)['failures'] == payload['failures']
 
     def test_an_unknown_policy_flag_exits_two_and_records_no_run(self, tmp_path, monkeypatch):
         """A run under a policy that does not exist measured nothing, so it must not reach `stats`."""

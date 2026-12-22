@@ -978,7 +978,7 @@ def report_branches(
     # include_lifecycle defaults False; progress is a terminal affordance and would corrupt --json.
     reports = gather_reports(config, tool_config, cli_policy, apply, jobs, jitter, show_progress=not as_json)
     if as_json:
-        emit_json({'repos': [branch_json(report) for report in reports]})
+        emit_json({'repos': [branch_json(report) for report in reports], 'failures': failures_json(reports)})
         return reports
     if not config.unretired_repos():
         note_no_repo_covered(config)

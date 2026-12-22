@@ -392,9 +392,10 @@ Each all-clear names what it *measured*, never a verdict on the whole set. `doct
 works on. `issues` exits 1 when it found any. A registry with no repo to cover exits 0 with nothing on
 stdout, and `note_no_repo_covered` says so on stderr, because a green `0 synced` reads as an all-clear.
 
-`--json` (both verbs, either view) writes to **stdout**, and everything else goes to stderr. It
-reuses the `RepoSnapshot`/`RunSummary` models, so the JSON and the event stream agree by
-construction. An `as_json` flag skips the renderers; there is no console-mode abstraction.
+`--json` (both verbs, either view) writes to **stdout**, and everything else goes to stderr. The
+default view reuses the `RepoSnapshot`/`RunSummary` models, so its JSON and the event stream agree
+by construction. `--per-branch` records no event, and `branch_json` builds each repo from the rows
+that view renders. An `as_json` flag skips the renderers; there is no console-mode abstraction.
 `fetch --json` is its own shape, because it writes no snapshot. Each repo carries a `status`
 (`updated`, `current`, `failed`, `skipped`, or a lifecycle) and the refs that moved. Every verb's
 `failures` comes from `failures_json`. `issues --json` and `stats --json` read the values their
