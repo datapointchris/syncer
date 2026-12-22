@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import batched
 from pathlib import Path
 
 # Ceiling on a single git invocation. Generous enough for a fetch over a VPN; the point is that
@@ -33,6 +36,9 @@ MOVED_TAG = re.compile(r'^\s*!\s+\[rejected\]\s+(\S+)\s+->\s+\S+\s+\(would clobb
 # The first git with `merge-tree --write-tree`, which merge_push builds its merge with.
 MIN_GIT_VERSION = (2, 38)
 GIT_VERSION = re.compile(r'git version (\d+)\.(\d+)')
+
+# Repos named in one GraphQL query, so a large registry stays well inside GitHub's query limits.
+FORK_QUERY_SIZE = 100
 
 
 def parse_git_version(text: str) -> tuple[int, int] | None:
@@ -772,13 +778,7 @@ class Repo:
 
     @property
     def is_fork(self) -> bool:
-        if not self.is_github:
-            return False
-        result = run_command(
-            ['gh', 'repo', 'view', f'{self.owner}/{self.name}', '--json', 'isFork', '--jq', '.isFork'],
-            timeout=self.timeout,
-        )
-        return result.returncode == 0 and result.stdout.strip() == 'true'
+        return self in forks_on_github([self])
 
     def clone(self) -> tuple[bool, str]:
         """Clone into the registry path. Returns (ok, stderr), like every other mutator.
@@ -848,6 +848,29 @@ class Repo:
         if checkout.returncode != 0:
             return False, checkout.stderr.strip()
         return True, ''
+
+
+def forks_on_github(repos: Iterable[Repo]) -> set[Repo]:
+    """The repos that GitHub calls forks, asked for in one `gh` call per FORK_QUERY_SIZE of them.
+
+    A call per repo costs a process start and a round trip each, and GitHub throttles a burst of
+    parallel ones. GitHub answers null for a repo it cannot show, and `gh` then exits 1 with every
+    other answer still on stdout. So stdout is read whatever the exit code, and a repo with no
+    answer counts as no fork.
+    """
+    forks: set[Repo] = set()
+    for batch in batched((repo for repo in repos if repo.is_github), FORK_QUERY_SIZE, strict=False):
+        fields = ' '.join(
+            f'r{index}: repository(owner: {json.dumps(repo.owner)}, name: {json.dumps(repo.name)}) {{ isFork }}'
+            for index, repo in enumerate(batch)
+        )
+        try:
+            result = run_command(['gh', 'api', 'graphql', '-f', f'query={{ {fields} }}'], timeout=batch[0].timeout)
+            answers = json.loads(result.stdout).get('data') or {}
+        except (OSError, ValueError):  # no gh on this machine, or no JSON from it
+            continue
+        forks.update(repo for index, repo in enumerate(batch) if (answers.get(f'r{index}') or {}).get('isFork'))
+    return forks
 
 
 def find_repo_in_search_paths(name: str, search_paths: list[Path], claimed_paths: set[Path] | None = None) -> Path | None:

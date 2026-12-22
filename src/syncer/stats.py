@@ -16,6 +16,7 @@ from syncer.output import RUN_COUNTERS
 from syncer.output import console
 from syncer.report import screen_label
 from syncer.repos import Repo
+from syncer.repos import forks_on_github
 from syncer.tracking import RepoSnapshot
 from syncer.tracking import SyncRunEvent
 from syncer.tracking import find_stale_repos
@@ -112,23 +113,8 @@ def show_summary(events: list[SyncRunEvent]) -> None:
     console.print(f'  Avg issues:     {summary.average_issues:.1f} per run')
 
 
-def show_commits_graph(config: SyncerConfig, tool_config: ToolConfig) -> None:
-    rows: list[tuple[str, int]] = []
-    for repo_config in config.unretired_repos():
-        path = Path(repo_config.path).expanduser()
-        if not path.exists() or not (path / '.git').is_dir():
-            continue
-        repo = repo_for(repo_config, config, tool_config)
-        try:
-            is_fork = repo.is_fork
-        except Exception:
-            is_fork = False
-        if is_fork:
-            continue
-        commits = repo.total_commits
-        if commits > 0:
-            rows.append((screen_label(repo_config), commits))
-
+def show_commits_graph(repos: list[RepoRow]) -> None:
+    rows = [(repo.label, repo.commits) for repo in repos if repo.commits]
     if not rows:
         return
 
@@ -145,29 +131,15 @@ def show_commits_graph(config: SyncerConfig, tool_config: ToolConfig) -> None:
         console.print(f'  {label:<{label_width}s} {bar}  {commits}')
 
 
-def show_repo_age(config: SyncerConfig, tool_config: ToolConfig) -> None:
+def show_repo_age(repos: list[RepoRow]) -> None:
     rows: list[tuple[str, int]] = []
-    for repo_config in config.unretired_repos():
-        path = Path(repo_config.path).expanduser()
-        if not path.exists() or not (path / '.git').is_dir():
-            continue
-        repo = repo_for(repo_config, config, tool_config)
-        try:
-            is_fork = repo.is_fork
-        except Exception:
-            is_fork = False
-        if is_fork:
-            continue
-        first = repo.first_commit_date
-        if not first:
-            continue
-        try:
-            first_commit = dt.datetime.fromisoformat(first)
-        except ValueError:
+    for repo in repos:
+        first_commit = parse_commit_date(repo.clone.first_commit_date) if repo.clone else None
+        if first_commit is None:
             continue
         age_days = (dt.datetime.now(dt.UTC) - first_commit).days
         if age_days >= 0:
-            rows.append((screen_label(repo_config), age_days))
+            rows.append((repo.label, age_days))
 
     if not rows:
         return
@@ -297,6 +269,12 @@ def repo_rows(config: SyncerConfig, tool_config: ToolConfig, events: list[SyncRu
     return sorted(rows, key=lambda row: row.last_commit_at or dt.datetime.min.replace(tzinfo=dt.UTC), reverse=True)
 
 
+def without_forks(repos: list[RepoRow]) -> list[RepoRow]:
+    """The rows both graphs draw, since a fork's commits and age are mostly its parent's."""
+    forks = forks_on_github(row.clone for row in repos if row.clone)
+    return [row for row in repos if row.clone not in forks]
+
+
 def status_text(snap: RepoSnapshot | None) -> str:
     if snap is None:
         return '-'
@@ -311,7 +289,7 @@ def status_text(snap: RepoSnapshot | None) -> str:
     return snap.status
 
 
-def show_all_repos(config: SyncerConfig, tool_config: ToolConfig, events: list[SyncRunEvent]) -> None:
+def show_all_repos(repos: list[RepoRow]) -> None:
     console.print()
     console.print('  [bold]All Repos[/bold]')
     console.print('  ' + '\u2500' * 62)
@@ -322,7 +300,7 @@ def show_all_repos(config: SyncerConfig, tool_config: ToolConfig, events: list[S
     table.add_column('Last Active', justify='right')
     table.add_column('Status')
 
-    for row in repo_rows(config, tool_config, events):
+    for row in repos:
         commits = '-' if row.commits is None else str(row.commits)
         last_active = time_ago(row.last_commit_at) if row.last_commit_at else row.last_commit or '-'
         status = status_text(row.latest)
@@ -394,10 +372,12 @@ def show_stats(config: SyncerConfig, tool_config: ToolConfig, events_file: Path)
     console.print()
 
     show_summary(events)
-    show_commits_graph(config, tool_config)
-    show_repo_age(config, tool_config)
+    repos = repo_rows(config, tool_config, events)
+    not_forked = without_forks(repos)
+    show_commits_graph(not_forked)
+    show_repo_age(not_forked)
     show_frequently_dirty(events)
     show_stale(events)
-    show_all_repos(config, tool_config, events)
+    show_all_repos(repos)
     show_recent_runs(events)
     console.print()

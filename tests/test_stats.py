@@ -1,4 +1,6 @@
 import datetime as dt
+import json
+import subprocess
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -8,10 +10,10 @@ from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.stats import format_duration
-from syncer.stats import show_commits_graph
-from syncer.stats import show_repo_age
+from syncer.stats import repo_rows
 from syncer.stats import show_stats
 from syncer.stats import time_ago
+from syncer.stats import without_forks
 from syncer.tracking import RepoSnapshot
 from syncer.tracking import RunSummary
 from syncer.tracking import SyncRunEvent
@@ -155,7 +157,7 @@ class TestShowStats:
                 name = repo_config.name
                 m = MagicMock()
                 m.name = name
-                m.is_fork = False
+                m.is_github = False
                 m.total_commits = 50 if name == 'old-repo' else 200
                 m.last_commit_date = old_date if name == 'old-repo' else new_date
                 m.first_commit_date = old_date if name == 'old-repo' else new_date
@@ -195,112 +197,19 @@ class TestFormatDuration:
         assert format_duration(1000) == '2y 9mo'
 
 
-class TestShowCommitsGraph:
-    def test_renders_bars(self, tmp_path):
-        for name in ('big', 'small'):
+class TestWithoutForks:
+    def test_one_call_covers_every_repo_and_an_unanswered_one_stays(self, tmp_path):
+        """GitHub answers null for a repo it cannot show, and gh then exits 1 with the rest intact."""
+        for name in ('mine', 'forked', 'private'):
             (tmp_path / name / '.git').mkdir(parents=True)
-
         config = SyncerConfig(
             owner='test',
             host='https://github.com',
-            repos=[
-                RepoConfig(name='big', path=str(tmp_path / 'big')),
-                RepoConfig(name='small', path=str(tmp_path / 'small')),
-            ],
+            repos=[RepoConfig(name=name, path=str(tmp_path / name)) for name in ('mine', 'forked', 'private')],
         )
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.repo_for') as MockRepo,
-        ):
-
-            def make_repo(repo_config, config, tool_config):
-                name = repo_config.name
-                m = MagicMock()
-                m.name = name
-                m.is_fork = False
-                m.total_commits = 300 if name == 'big' else 100
-                return m
-
-            MockRepo.side_effect = make_repo
-            show_commits_graph(config, ToolConfig())
-
-        output = output_file.read_text()
-        assert 'Commits by Repo' in output
-        assert '300' in output
-        assert '100' in output
-
-    def test_skips_forks(self, tmp_path):
-        for name in ('mine', 'forked'):
-            (tmp_path / name / '.git').mkdir(parents=True)
-
-        config = SyncerConfig(
-            owner='test',
-            host='https://github.com',
-            repos=[
-                RepoConfig(name='mine', path=str(tmp_path / 'mine')),
-                RepoConfig(name='forked', path=str(tmp_path / 'forked')),
-            ],
-        )
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.repo_for') as MockRepo,
-        ):
-
-            def make_repo(repo_config, config, tool_config):
-                name = repo_config.name
-                m = MagicMock()
-                m.name = name
-                m.is_fork = name == 'forked'
-                m.total_commits = 200
-                return m
-
-            MockRepo.side_effect = make_repo
-            show_commits_graph(config, ToolConfig())
-
-        output = output_file.read_text()
-        assert 'mine' in output
-        assert 'forked' not in output
-
-
-class TestShowRepoAge:
-    def test_renders_age_bars(self, tmp_path):
-        for name in ('old', 'new'):
-            (tmp_path / name / '.git').mkdir(parents=True)
-
-        config = SyncerConfig(
-            owner='test',
-            host='https://github.com',
-            repos=[
-                RepoConfig(name='old', path=str(tmp_path / 'old')),
-                RepoConfig(name='new', path=str(tmp_path / 'new')),
-            ],
-        )
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.repo_for') as MockRepo,
-        ):
-
-            def make_repo(repo_config, config, tool_config):
-                name = repo_config.name
-                m = MagicMock()
-                m.name = name
-                m.is_fork = False
-                if name == 'old':
-                    m.first_commit_date = (dt.datetime.now(dt.UTC) - dt.timedelta(days=500)).isoformat()
-                else:
-                    m.first_commit_date = (dt.datetime.now(dt.UTC) - dt.timedelta(days=30)).isoformat()
-                return m
-
-            MockRepo.side_effect = make_repo
-            show_repo_age(config, ToolConfig())
-
-        output = output_file.read_text()
-        assert 'Repo Age' in output
-        assert '1y' in output
-        assert '1mo' in output
+        rows = repo_rows(config, ToolConfig(), [])
+        answer = json.dumps({'data': {'r0': {'isFork': False}, 'r1': {'isFork': True}, 'r2': None}})
+        with patch('syncer.repos.run_command', return_value=subprocess.CompletedProcess([], 1, answer, '')) as run_command:
+            kept = without_forks(rows)
+        assert [row.name for row in kept] == ['mine', 'private']
+        run_command.assert_called_once()

@@ -336,16 +336,6 @@ class TestDefaultBranchStaleRef:
 
 
 class TestIsFork:
-    def test_is_fork_true(self, git_repo):
-        repo = make_repo(git_repo)
-        with patch_git(stdout='true\n'):
-            assert repo.is_fork is True
-
-    def test_is_fork_false(self, git_repo):
-        repo = make_repo(git_repo)
-        with patch_git(stdout='false\n'):
-            assert repo.is_fork is False
-
     def test_is_fork_gh_fails(self, git_repo):
         repo = make_repo(git_repo)
         with patch_git(returncode=1, stderr='error'):
