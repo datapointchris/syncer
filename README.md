@@ -92,7 +92,7 @@ git_timeout_seconds = 120                # ceiling on a single git call; clones 
 
 The registry resolves in three rungs, and `-c/--repos-file` beats all of them: `$SYNCER_REPOS_REGISTRY` for this shell, `repos_registry` for this machine, then syncer's own `~/.config/syncer/repos.json`. Syncer reads no variable that is not prefixed `SYNCER_` — an unprefixed one shared between tools is invisible to any run that sources no profile, which is every unattended one.
 
-**`~/.config/syncer/repos.json`** — the repo registry, portable between machines. `syncer config init registry` writes an annotated one; `syncer config example registry` prints it without writing.
+**`~/.config/syncer/repos.json`** — the repo registry, portable between machines. `syncer config init registry` writes an empty one; `syncer config example registry` prints an annotated one without writing it.
 
 ```json
 {
