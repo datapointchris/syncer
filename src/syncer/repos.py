@@ -851,18 +851,19 @@ class Repo:
 
 
 def find_repo_in_search_paths(name: str, search_paths: list[Path], claimed_paths: set[Path] | None = None) -> Path | None:
+    """A clone named `name` that no registry entry claims, at most one directory below a search path.
+
+    Each candidate path is tested directly. This runs once for every missing repo, and listing the
+    directories under a search path costs far more than the one `.git` test the answer needs.
+    """
     claimed = claimed_paths or set()
     for search_path in search_paths:
         if not search_path.exists():
             continue
-        for item in search_path.iterdir():
-            if item.is_dir() and item.name == name and (item / '.git').is_dir() and item not in claimed:
-                return item
-        for item in search_path.iterdir():
-            if item.is_dir() and not item.name.startswith('.'):
-                for sub in item.iterdir():
-                    if sub.is_dir() and sub.name == name and (sub / '.git').is_dir() and sub not in claimed:
-                        return sub
+        nested = (item / name for item in search_path.iterdir() if not item.name.startswith('.'))
+        for candidate in (search_path / name, *nested):
+            if (candidate / '.git').is_dir() and candidate not in claimed:
+                return candidate
     return None
 
 
