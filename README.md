@@ -2,7 +2,7 @@
 
 Check if local git repos are fully synced before switching machines.
 
-Syncer fetches every configured repo concurrently, classifies each branch (ahead/behind/gone/…), and shows what a per-machine [sync policy](#sync-policies) would do. `syncer check` reports and never writes; `syncer apply` executes the safe actions (fast-forward, push, clone, prune). Only the repos with something to report are listed — the summary line counts the rest and `-v` lists them — and they are ordered so anything needing attention lands at the bottom, nearest the prompt.
+Syncer fetches every configured repo concurrently, classifies the branches in the scope of a per-machine [sync policy](#sync-policies) (ahead/behind/gone/…), and shows what that policy would do. `syncer check` reports and never writes; `syncer apply` executes the safe actions (fast-forward, push, clone, prune). Only the repos with something to report are listed — the summary line counts the rest and `-v` lists them — and they are ordered so anything needing attention lands at the bottom, nearest the prompt.
 
 ## Installing
 
@@ -135,7 +135,11 @@ Run history goes to `$XDG_STATE_HOME/syncer/<registry>-events.jsonl` — state r
 
 ## Sync policies
 
-Both views classify every branch (per-branch `ahead`/`behind`/`gone`/`no_upstream`/…, computed after `fetch --prune` and repointing `origin/HEAD`) and report the action a policy *would* take; `syncer apply` executes those actions. Policies are **machine-local** and live in `config.toml`, so the same repo can sync aggressively on an always-on box and report-only on a laptop.
+Both views classify the branches in the policy's `scope` (per-branch `ahead`/`behind`/`gone`/`no_upstream`/…, computed after `fetch --prune` and repointing `origin/HEAD`) and report the action the policy *would* take; `syncer apply` executes those actions.
+
+**The built-in `standard` policy, which is the default, covers only branches that have an upstream.** Its scope is `tracked`, so it reports neither a branch that was never pushed nor a detached HEAD. `observe` and `mirror` have the scope `all` and report both. `syncer check -p observe` shows them without changing any config.
+
+Policies are **machine-local** and live in `config.toml`, so the same repo can sync aggressively on an always-on box and report-only on a laptop.
 
 `apply` is safe by construction: it enforces hard invariants no policy can override — never `--force`, never mutate a dirty working tree, fast-forward only under strict ancestry, `merge_push` keeps every commit's sha, never republishes a commit origin removed, and refuses a conflict before writing anything, and any precondition that fails at write time is refused (never forced) rather than mutated.
 

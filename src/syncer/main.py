@@ -94,7 +94,11 @@ def main(
         bool, typer.Option('--version', '-V', callback=version_callback, is_eager=True, help='Show the installed version and exit')
     ] = False,
 ) -> None:
-    """Check whether local git repos are synced, across every branch.
+    """Check whether local git repos are synced, across the branches in each repo's policy scope.
+
+    The built-in [bold]standard[/bold] policy, the default, covers only branches that have an
+    upstream. [bold]syncer check -p observe[/bold] also reports a branch that was never pushed and
+    a detached HEAD.
 
     Start with [bold]check[/bold]: it reports what each policy would do and never writes. Follow
     it with [bold]apply[/bold], which executes that same run. On a new machine, [bold]syncer doctor
