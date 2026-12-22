@@ -31,6 +31,7 @@ from rich.markup import escape
 
 from syncer.config import DEFAULT_REPOS_FILE
 from syncer.config import STATE_DIR
+from syncer.config import TEMPLATE_REGISTRY
 from syncer.config import TOOL_CONFIG_PATH
 from syncer.config import ConfigError
 from syncer.config import SyncerConfig
@@ -70,11 +71,6 @@ LS_REMOTE_NO_MATCHING_REFS = 2
 # One probe per host, not per repo, and never more than this many — doctor answers "can this
 # machine reach its remotes", which three hosts establish as well as thirty.
 MAX_HOSTS_PROBED = 3
-
-# Placeholder identities shipped in TEMPLATE_REGISTRY. Matched by value rather than by comparing
-# the whole file, so a registry half-edited from the template is still caught.
-PLACEHOLDER_OWNER = 'your-github-username'
-PLACEHOLDER_REPOS = {'example-repo', 'example-clone', 'example-work-repo'}
 
 
 class Status(StrEnum):
@@ -193,15 +189,21 @@ def population(config: SyncerConfig) -> str:
 
 def not_the_shipped_template(config: SyncerConfig) -> Check:
     """A registry of placeholders validates clean and then reports three bogus `would clone`
-    lines on the very first run, which teaches a new user that this tool's output is noise."""
-    found = [repo.name for repo in config.repos if repo.name in PLACEHOLDER_REPOS]
-    if config.owner == PLACEHOLDER_OWNER:
-        found.append(f'owner={PLACEHOLDER_OWNER}')
+    lines on the very first run, which teaches a new user that this tool's output is noise.
+
+    Matched by name rather than by comparing the whole file, so a registry half-edited from the
+    template is still caught.
+    """
+    template = parse_registry(json.loads(TEMPLATE_REGISTRY))
+    placeholder_repos = {repo.name for repo in template.repos}
+    found = [repo.name for repo in config.repos if repo.name in placeholder_repos]
+    if config.owner == template.owner:
+        found.append(f'owner={template.owner}')
     if not found:
         # Worded for what was actually established. "Edited from the template" would be a claim
         # about history, and it is false of a registry nobody has touched yet.
         return Check('identity', Status.OK, 'no template placeholders')
-    # FAIL, not WARN: nobody keeps `your-github-username` on purpose, and a run against these
+    # FAIL, not WARN: nobody keeps the template's owner on purpose, and a run against these
     # would try to clone repos that were never real.
     return Check(
         'identity',
