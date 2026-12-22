@@ -77,6 +77,16 @@ class MergedTree:
     error: str = ''
 
 
+@dataclass(frozen=True, slots=True)
+class WorkingTree:
+    """What one `git status` and one `git stash list` said about a repo's own tree."""
+
+    # True as well when git could not say, so it can differ from `uncommitted > 0`.
+    dirty: bool
+    uncommitted: int
+    stashes: int
+
+
 REMOTES_PREFIX = 'refs/remotes/'
 TAGS_PREFIX = 'refs/tags/'
 
@@ -324,10 +334,6 @@ class Repo:
             return None
         return [line for line in result.stdout.strip().splitlines() if line]
 
-    @property
-    def has_remote(self) -> bool:
-        return bool(self.remotes())
-
     @cached_property
     def origin_url(self) -> str | None:
         """Where this clone actually points, as opposed to where the registry says it should.
@@ -386,16 +392,28 @@ class Repo:
         permission to mutate — so the unknown case has to answer True, which a `list | None`
         could never do: None is falsy.
         """
-        result = self._git('status', '--porcelain')
-        return result.returncode != 0 or bool(result.stdout.strip())
+        changes = self._changed_paths()
+        return changes is None or bool(changes)
 
     @property
     def uncommitted_changes(self) -> list[str]:
         """The changed paths, for counting only. Use is_dirty for any safety decision."""
+        return self._changed_paths() or []
+
+    def _changed_paths(self) -> list[str] | None:
+        """One line per changed path, or None when git could not say."""
         result = self._git('status', '--porcelain')
         if result.returncode != 0:
-            return []
+            return None
         return [line for line in result.stdout.strip().splitlines() if line]
+
+    def working_tree(self) -> WorkingTree:
+        """Read this repo's tree and stashes once, for a report that asks several things of them.
+
+        Never cached here. A guard in execute.py has to see the tree as it is when it writes.
+        """
+        changes = self._changed_paths()
+        return WorkingTree(dirty=changes is None or bool(changes), uncommitted=len(changes or []), stashes=self.stash_count)
 
     def local_branches(self) -> list[str]:
         result = self._git('for-each-ref', '--format=%(refname:short)', 'refs/heads/')
@@ -653,9 +671,7 @@ class Repo:
 
     def set_head_auto(self) -> None:
         """Repoint origin/HEAD to the remote's real default (fixes stale ref after a
-        default-branch rename). No-op when there's no remote."""
-        if not self.has_remote:
-            return
+        default-branch rename). Every caller has already established that a remote exists."""
         self._git('remote', 'set-head', 'origin', '--auto')
 
     def resolve(self, *revisions: str) -> tuple[str, ...] | None:

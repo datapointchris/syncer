@@ -197,14 +197,6 @@ class TestRepo:
         repo = make_repo(tmp_path)
         assert repo.is_git_repo is False
 
-    def test_has_no_remote(self, git_repo):
-        repo = make_repo(git_repo)
-        assert repo.has_remote is False
-
-    def test_has_remote(self, git_repo_with_remote):
-        repo = make_repo(git_repo_with_remote)
-        assert repo.has_remote is True
-
     def test_current_branch(self, git_repo):
         repo = make_repo(git_repo)
         branch = repo.current_branch

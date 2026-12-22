@@ -87,6 +87,7 @@ from syncer.remedy import remedy_for
 from syncer.repos import GitFailure
 from syncer.repos import RefMoves
 from syncer.repos import Repo
+from syncer.repos import WorkingTree
 from syncer.repos import abort_running_commands
 from syncer.repos import find_repo_in_search_paths
 from syncer.repos import origin_mismatch
@@ -404,17 +405,15 @@ def watched_remote_branches(repo: Repo, policy: Policy) -> list[tuple[str, str]]
     return [(branch, repo.branch_age(f'origin/{branch}')) for branch in repo.remote_only_branches() if is_watched_remote(branch, policy)]
 
 
-def build_branch_rows(repo: Repo, policy: Policy, apply: bool, *, fetched: bool = False) -> list[BranchRow]:
+def build_branch_rows(repo: Repo, policy: Policy, tree: WorkingTree, apply: bool, *, fetched: bool = False) -> list[BranchRow]:
     """Classify → decide → (execute if apply) for every in-scope branch. Shared by both surfaces."""
-    # Read once, not per row: is_dirty shells out to `git status` every call, and it is the same
-    # tree for every branch. Repo-wide, matching what the execute-time guards actually consult —
-    # state.dirty is scoped to the current branch, so it would under-report the refusal.
-    dirty = repo.is_dirty
     rows = []
-    for state in classify_repo(repo, policy, fetched=fetched):
+    for state in classify_repo(repo, policy, tree, fetched=fetched):
         action = decide(state, policy)
         outcome = execute(action, state, repo, policy) if apply else None
-        blocked = blocking_refusal(action, state, policy, dirty)
+        # The whole tree's dirtiness, matching what the execute-time guards consult. state.dirty is
+        # scoped to the current branch, so it would under-report the refusal.
+        blocked = blocking_refusal(action, state, policy, tree.dirty)
         rows.append(
             BranchRow(
                 state=state,
@@ -428,7 +427,9 @@ def build_branch_rows(repo: Repo, policy: Policy, apply: bool, *, fetched: bool 
     return rows
 
 
-def failed_report(repo: Repo, label: str, repo_config: RepoConfig, error: str, policy_name: str | None = None) -> RepoBranchReport:
+def failed_report(
+    repo: Repo, label: str, repo_config: RepoConfig, error: str, policy_name: str | None = None, tree: WorkingTree | None = None
+) -> RepoBranchReport:
     """A repo whose state could not be established. Never carries branch rows.
 
     Rows are the thing being refused: a row is a claim about a branch, and the whole point is
@@ -436,6 +437,7 @@ def failed_report(repo: Repo, label: str, repo_config: RepoConfig, error: str, p
     working when only the network half failed.
     """
     detail = repo.failures[-1].stderr if repo.failures else None
+    tree = tree or repo.working_tree()
     return RepoBranchReport(
         label=label,
         path=repo_config.path,
@@ -449,8 +451,8 @@ def failed_report(repo: Repo, label: str, repo_config: RepoConfig, error: str, p
         # a repo pointing at a host you have no credential for fails exactly like this, and
         # "fetch failed" alone would send you to debug the network instead of the remote.
         origin_mismatch=origin_mismatch(repo),
-        uncommitted=len(repo.uncommitted_changes),
-        stashes=repo.stash_count,
+        uncommitted=tree.uncommitted,
+        stashes=tree.stashes,
     )
 
 
@@ -603,18 +605,23 @@ def build_repo_report(
         breaker.record_failure(repo.contacted_url, fetch_failure)
         return failed_report(repo, label, repo_config, 'fetch failed — sync state not verified against origin', policy_name)
     breaker.record_success(repo.contacted_url)
+    tree = repo.working_tree()
     try:
-        rows = build_branch_rows(repo, policy, apply, fetched=True)
+        rows = build_branch_rows(repo, policy, tree, apply, fetched=True)
     except ClassifyError as exc:
-        return failed_report(repo, label, repo_config, f'could not classify {exc.branch}', policy_name)
+        return failed_report(repo, label, repo_config, f'could not classify {exc.branch}', policy_name, tree)
+    if any(row.outcome and row.outcome.status in ('done', 'failed') for row in rows):
+        # An action that ran can change what git status says: a fast-forward that moves a
+        # submodule leaves the old checkout behind it, and the tree is then dirty.
+        tree = repo.working_tree()
     return RepoBranchReport(
         label=label,
         path=repo_config.path,
         name=repo_config.name,
         policy_name=policy_name,
         rows=rows,
-        uncommitted=len(repo.uncommitted_changes),
-        stashes=repo.stash_count,
+        uncommitted=tree.uncommitted,
+        stashes=tree.stashes,
         origin_mismatch=origin_mismatch(repo),
         expected_url=repo.url,
         remote_only=watched_remote_branches(repo, policy),

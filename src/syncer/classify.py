@@ -14,6 +14,7 @@ from syncer.policy import PrimaryState
 from syncer.policy import Scope
 from syncer.repos import GitFailure
 from syncer.repos import Repo
+from syncer.repos import WorkingTree
 
 
 class ClassifyError(Exception):
@@ -119,10 +120,11 @@ def refresh_remote(repo: Repo, policy: Policy) -> GitFailure | None:
     return None
 
 
-def classify_repo(repo: Repo, policy: Policy, *, fetched: bool = False) -> list[BranchState]:
+def classify_repo(repo: Repo, policy: Policy, tree: WorkingTree | None = None, *, fetched: bool = False) -> list[BranchState]:
     """Classify every branch the policy's scope selects, after prune + set-head.
 
-    `fetched=True` when the caller already ran refresh_remote and checked its result.
+    `fetched=True` when the caller already ran refresh_remote and checked its result. `tree` is
+    what the caller already read of the working tree, and is read here when it has not.
     """
     if not fetched:
         refresh_remote(repo, policy)
@@ -130,8 +132,9 @@ def classify_repo(repo: Repo, policy: Policy, *, fetched: bool = False) -> list[
     default = repo.default_branch
     current = repo.current_branch
     detached = current == 'HEAD'
-    dirty_current = repo.is_dirty
-    stashed = repo.stash_count > 0
+    tree = tree or repo.working_tree()
+    dirty_current = tree.dirty
+    stashed = tree.stashes > 0
 
     states = [
         classify_branch(
