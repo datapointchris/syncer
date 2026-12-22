@@ -44,8 +44,9 @@ report fully in sync. Three rules follow:
   by default, never a severity, never the exit code. Neither is forced, so a local tag is never
   overwritten.
 - **Unknown resolves toward refusal.** `ahead_behind` returns `None` rather than `(0, 0)`;
-  `remotes()` returns `None` (cannot ask) distinctly from `[]` (none configured). Every
-  `execute.py` guard treats "cannot verify" as "do not proceed".
+  `read_tracking`, one `git for-each-ref` for every branch, raises `ClassifyError`; `remotes()`
+  returns `None` (cannot ask) distinctly from `[]` (none configured). Every `execute.py` guard
+  treats "cannot verify" as "do not proceed".
 
 `decide()` depends only on the primary state plus the branch's role/name. `dirty`, `stashed` and
 `protected` are **execute-time gates, never decision inputs** (`TestDecideModifierInvariance`).

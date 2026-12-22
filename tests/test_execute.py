@@ -223,7 +223,7 @@ class TestExecuteEffects:
         assert state.primary == PrimaryState.NO_UPSTREAM
         outcome = execute(Action.SET_UPSTREAM_PUSH, state, repo, POLICY)
         assert outcome.status == 'done'
-        assert repo.branch_upstream('feature/new')[0] == 'origin/feature/new'
+        assert state_for(repo, 'feature/new').upstream == 'origin/feature/new'
 
     def test_delete_local_removes_merged_gone_branch(self, cloned_repo):
         git(cloned_repo, 'checkout', '-b', 'feature/merged')

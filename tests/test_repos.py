@@ -9,6 +9,8 @@ from unittest.mock import patch
 import pytest
 from rich.text import Text
 
+from syncer.classify import ClassifyError
+from syncer.classify import read_tracking
 from syncer.classify import refresh_remote
 from syncer.diagnose import Cause
 from syncer.diagnose import classify_failure
@@ -676,10 +678,13 @@ class TestUnknownIsNotClean:
             assert repo.remotes() is None  # says nothing about remotes at all
 
     def test_unreadable_counts_are_none_not_zero(self, git_repo):
-        """(0, 0) is read as SYNCED by primary_from_counts, so it can never be the fallback."""
+        """(0, 0) is read as SYNCED by primary_from_counts, and so is a repo with no branches, so
+        neither can ever be the fallback."""
         repo = make_repo(git_repo, timeout=1)
         with patch_git(hangs=True):
             assert repo.ahead_behind('main', 'origin/main') is None
+            with pytest.raises(ClassifyError):
+                read_tracking(repo)
 
 
 class TestClone:
@@ -1022,7 +1027,7 @@ class TestCloneIntoExisting:
         # Indistinguishable from a fresh clone: clean tree, tracking upstream.
         assert repo.is_dirty is False
         assert repo.current_branch == 'main'
-        assert repo.branch_upstream('main') == ('origin/main', False)
+        assert {name: tracked.upstream for name, tracked in read_tracking(repo).items()} == {'main': 'origin/main'}
 
     def test_a_tracked_path_already_occupied_is_refused_whole(self, tmp_path, seeded_origin):
         """git checkout declines the whole operation rather than overwriting one file, which is

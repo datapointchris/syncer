@@ -12,6 +12,7 @@ from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
 from syncer.policy import Scope
+from syncer.repos import BranchTracking
 from syncer.repos import GitFailure
 from syncer.repos import Repo
 from syncer.repos import WorkingTree
@@ -50,7 +51,10 @@ def classify_branch(
     dirty_current: bool,
     stashed: bool,
     merge_target: str | None = None,
+    tracking: dict[str, BranchTracking] | None = None,
 ) -> BranchState:
+    """Measure one branch. `tracking` holds every branch the caller already read, and is read here
+    for this one branch when it has not."""
     is_current = branch == current
     is_default = branch == default
     # dirty only gates the *current* branch — a non-current branch's tree isn't checked out here.
@@ -59,49 +63,58 @@ def classify_branch(
     dirty = dirty_current and is_current
     worktree = None if is_current else repo.worktree_for(branch)
     worktree_dirty = worktree is not None and repo.worktree_is_dirty(worktree)
-    upstream_short, gone = repo.branch_upstream(branch)
+    tracked = (read_tracking(repo, branch) if tracking is None else tracking).get(branch)
     target = merge_target or default
 
-    ahead = 0
-    behind = 0
     merged_into_target = False
-    if not upstream_short:
+    if tracked is None or not tracked.upstream:
         primary = PrimaryState.NO_UPSTREAM
-    elif gone:
+    elif tracked.gone:
         primary = PrimaryState.GONE
         if target:
             merged_into_target = repo.contains_branch(branch, target)
     else:
-        counts = repo.ahead_behind(branch, upstream_short)
-        if counts is None:
-            raise ClassifyError(branch, repo.failures[-1])
-        ahead, behind = counts
-        primary = primary_from_counts(ahead, behind)
+        primary = primary_from_counts(tracked.ahead, tracked.behind)
 
     return BranchState(
         branch=branch,
         primary=primary,
-        ahead=ahead,
-        behind=behind,
+        ahead=tracked.ahead if tracked else 0,
+        behind=tracked.behind if tracked else 0,
         is_current=is_current,
         is_default=is_default,
         dirty=dirty,
         stashed=stashed,
-        upstream=upstream_short or None,
+        upstream=(tracked.upstream or None) if tracked else None,
         merged_into_target=merged_into_target,
         worktree=worktree,
         worktree_dirty=worktree_dirty,
     )
 
 
-def branches_in_scope(repo: Repo, scope: Scope, default: str | None, current: str, detached: bool) -> list[str]:
+def read_tracking(repo: Repo, branch: str = '') -> dict[str, BranchTracking]:
+    """Every local branch against its upstream, or the one named. Raises when git could not say,
+    because an empty answer would report a repo with no branches as synced."""
+    tracking = repo.branch_tracking(branch)
+    if tracking is None:
+        raise ClassifyError(branch or 'any branch', repo.failures[-1])
+    return tracking
+
+
+def branches_in_scope(
+    scope: Scope, default: str | None, current: str, detached: bool, tracking: dict[str, BranchTracking] | None
+) -> list[str]:
+    """The names to classify. `tracking` is needed only by the two scopes that cover many branches."""
     if scope == Scope.DEFAULT:
         return [default] if default else []
     if scope == Scope.CURRENT:
         return [] if detached else [current]
+    tracking = tracking or {}
     if scope == Scope.TRACKED:
-        return [branch for branch in repo.local_branches() if repo.branch_upstream(branch)[0]]
-    return repo.local_branches()
+        # Where a tag shares a branch's name, git reads the bare name as the tag. A merge check on
+        # it would then vouch for deleting commits the tag does not have, so it is left out.
+        return [branch for branch, tracked in tracking.items() if tracked.upstream and tracked.short_name == branch]
+    return [tracked.short_name for tracked in tracking.values()]
 
 
 def refresh_remote(repo: Repo, policy: Policy) -> GitFailure | None:
@@ -135,6 +148,7 @@ def classify_repo(repo: Repo, policy: Policy, tree: WorkingTree | None = None, *
     tree = tree or repo.working_tree()
     dirty_current = tree.dirty
     stashed = tree.stashes > 0
+    tracking = read_tracking(repo) if policy.scope in (Scope.TRACKED, Scope.ALL) else None
 
     states = [
         classify_branch(
@@ -145,8 +159,9 @@ def classify_repo(repo: Repo, policy: Policy, tree: WorkingTree | None = None, *
             dirty_current=dirty_current,
             stashed=stashed,
             merge_target=policy.merge_target,
+            tracking=tracking,
         )
-        for branch in branches_in_scope(repo, policy.scope, default, current, detached)
+        for branch in branches_in_scope(policy.scope, default, current, detached, tracking)
     ]
 
     if detached and policy.scope in (Scope.CURRENT, Scope.ALL):

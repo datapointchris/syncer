@@ -87,6 +87,23 @@ class WorkingTree:
     stashes: int
 
 
+@dataclass(frozen=True, slots=True)
+class BranchTracking:
+    """Where one local branch stands against its upstream."""
+
+    # The shortest name git reads as this branch: `heads/<name>` where a tag has the same name.
+    short_name: str
+    # '' when the branch tracks nothing.
+    upstream: str
+    # The branch tracks a remote branch that is no longer there.
+    gone: bool
+    ahead: int
+    behind: int
+
+
+# git's `%(upstream:track,nobracket)`: `ahead 1, behind 2`, either half alone, `gone`, or nothing.
+TRACK_COUNT = re.compile(r'(ahead|behind) (\d+)')
+
 REMOTES_PREFIX = 'refs/remotes/'
 TAGS_PREFIX = 'refs/tags/'
 
@@ -487,18 +504,28 @@ class Repo:
         result = self._git('log', '-1', '--format=%ar', ref)
         return result.stdout.strip() if result.returncode == 0 else ''
 
-    def branch_upstream(self, branch: str) -> tuple[str, bool]:
-        """Return (upstream_short, is_gone) for a branch.
+    def branch_tracking(self, branch: str = '') -> dict[str, BranchTracking] | None:
+        """Every local branch against its upstream, by name, or None when git could not say.
 
-        upstream_short is '' when the branch has no tracking config (NO_UPSTREAM).
-        is_gone is True when the tracking config exists but the remote branch was
-        deleted (post-prune) — git reports this as an '[gone]' upstream:track.
+        One call answers for all of them, so a repo with fifty branches costs what one does. Naming
+        a `branch` reads only that one. The counts are the ones `ahead_behind` gives.
         """
-        result = self._git('for-each-ref', '--format=%(upstream:short)%09%(upstream:track)', f'refs/heads/{branch}')
-        if result.returncode != 0 or not result.stdout.strip():
-            return '', False
-        upstream_short, _, track = result.stdout.rstrip('\n').partition('\t')
-        return upstream_short, track.strip() == '[gone]'
+        fields = '%(refname)%09%(refname:short)%09%(upstream:short)%09%(upstream:track,nobracket)'
+        result = self._git('for-each-ref', f'--format={fields}', f'refs/heads/{branch}')
+        if result.returncode != 0:
+            return None
+        found: dict[str, BranchTracking] = {}
+        for line in result.stdout.splitlines():
+            ref, short_name, upstream, track = line.split('\t')
+            counts = {word: int(count) for word, count in TRACK_COUNT.findall(track)}
+            found[ref.removeprefix('refs/heads/')] = BranchTracking(
+                short_name=short_name,
+                upstream=upstream,
+                gone=track == 'gone',
+                ahead=counts.get('ahead', 0),
+                behind=counts.get('behind', 0),
+            )
+        return found
 
     def ahead_behind(self, branch: str, upstream: str) -> tuple[int, int] | None:
         """(ahead, behind) commit counts of `branch` vs `upstream`, or None if git could not say.
