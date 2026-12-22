@@ -135,28 +135,22 @@ class TestIssuesMasterCheck:
     def _run_issues(self, registry, monkeypatch, tmp_path):
         monkeypatch.setattr('syncer.main.notify', lambda *_: None)
         monkeypatch.setattr('syncer.config.TOOL_CONFIG_PATH', tmp_path / 'absent.toml')
-        return runner.invoke(app, ['issues', '-c', str(registry)])
+        return runner.invoke(app, ['issues', '--json', '-c', str(registry)])
 
     def test_flagged_when_branch_naming_is_ours(self, tmp_path, monkeypatch):
         result = self._run_issues(self._registry(tmp_path), monkeypatch, tmp_path)
-        # Non-zero deliberately — this asserted 0 while issues were being reported, which is the
-        # exact shape of a check nothing can be scripted against.
         assert result.exit_code == 1
-        assert 'issue(s) found' in result.stdout
+        assert [issue['kind'] for issue in json.loads(result.stdout)['issues']] == ['using_master']
 
     def test_silent_when_branch_naming_is_not_ours(self, tmp_path, monkeypatch):
         registry = self._registry(tmp_path, owns_branch_naming=False)
         result = self._run_issues(registry, monkeypatch, tmp_path)
         assert result.exit_code == 0
-        # The all-clear names the one thing this command measures. It used to read 'All repos
-        # healthy', a verdict on sync state it never looks at — and printed it for repos that
-        # `check` was simultaneously calling untidy.
-        assert 'Registry matches the filesystem' in result.stdout
-        assert 'healthy' not in result.stdout
+        assert json.loads(result.stdout) == {'issues': []}
 
     def test_a_path_holding_no_repo_is_reported(self, tmp_path, monkeypatch):
         """Setting a machine up seeds gitignored files into repo paths before anything is cloned.
-        Skipping those printed 'registry matches the filesystem' for a box holding no repos."""
+        Skipping those would give an all-clear to a box holding no repos."""
         seeded = tmp_path / 'seeded'
         seeded.mkdir()
         (seeded / 'local.env').write_text('SECRET\n')
@@ -170,8 +164,8 @@ class TestIssuesMasterCheck:
         result = self._run_issues(registry, monkeypatch, tmp_path)
 
         assert result.exit_code == 1
-        assert 'not cloned' in result.stdout
-        assert 'Registry matches the filesystem' not in result.stdout
+        [issue] = json.loads(result.stdout)['issues']
+        assert (issue['kind'], issue['path']) == ('not_cloned', str(seeded))
 
 
 class TestExitCodesAndJson:
@@ -235,6 +229,18 @@ class TestExitCodesAndJson:
         payload = json.loads(result.stdout)
         assert payload['repos'][0]['branches'][0]['branch'] == 'main'
         assert payload['repos'][0]['branches'][0]['state'] == 'synced'
+
+    def test_stats_json_carries_each_clone_beside_what_the_last_run_recorded(self, tmp_path, monkeypatch):
+        repo = self._healthy_repo(tmp_path)
+        cloned = {'name': 'api', 'path': str(repo), 'clone_url': str(tmp_path / 'api.git')}
+        registry = self._registry(tmp_path, [cloned, {'name': 'gone', 'path': str(tmp_path / 'gone')}])
+        self._run(registry, monkeypatch, tmp_path, 'check')
+        payload = json.loads(self._run(registry, monkeypatch, tmp_path, 'stats', '--json').stdout)
+        api, gone = payload['repos']
+        assert (api['cloned'], api['commits'], api['latest_run']['status']) == (True, 1, 'synced')
+        assert (gone['cloned'], gone['commits'], gone['latest_run']['status']) == (False, None, 'missing')
+        assert payload['summary']['runs'] == len(payload['recent_runs']) == 1
+        assert payload['stale'] == payload['frequently_dirty'] == []
 
 
 class TestCloneFailureReachesTheScreen:

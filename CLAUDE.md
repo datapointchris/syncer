@@ -395,7 +395,9 @@ reuses the `RepoSnapshot`/`RunSummary` models, so the JSON and the event stream 
 construction. An `as_json` flag skips the renderers; there is no console-mode abstraction.
 `fetch --json` is its own shape, because it writes no snapshot. Each repo carries a `status`
 (`updated`, `current`, `failed`, `skipped`, or a lifecycle) and the refs that moved. Every verb's
-`failures` comes from `failures_json`.
+`failures` comes from `failures_json`. `issues --json` and `stats --json` read the values their
+reports render: `find_registry_issues` (`registry_issues.py`), and the functions in `stats.py` that
+return rows.
 
 ## Concurrency
 

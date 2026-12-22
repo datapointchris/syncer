@@ -19,7 +19,6 @@ from syncer.commands.policy_cmd import require_known_policy
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import load_tool_config
-from syncer.config import repo_for
 from syncer.config import resolve_config
 from syncer.config import resolve_policies
 from syncer.config import resolve_registry
@@ -27,25 +26,22 @@ from syncer.doctor import doctor_exit_code
 from syncer.doctor import render_doctor
 from syncer.doctor import run_doctor
 from syncer.fetch import run_fetch
-from syncer.output import ICON_MOVE
-from syncer.output import ICON_WARN
 from syncer.output import console
+from syncer.output import emit_json
 from syncer.output import error
 from syncer.output import examples_epilog
 from syncer.output import hint
-from syncer.output import status_line
 from syncer.output import unwrap_help
+from syncer.registry_issues import find_registry_issues
+from syncer.registry_issues import render_registry_issue
 from syncer.report import DEFAULT_JOBS
 from syncer.report import exit_code_for
 from syncer.report import report_branches
-from syncer.report import screen_label
 from syncer.repos import GIT_TIMEOUT_SECONDS
-from syncer.repos import find_repo_in_search_paths
-from syncer.repos import find_untracked_repos
-from syncer.repos import origin_mismatch
 from syncer.repos import run_command
 from syncer.run_lock import hold_run_lock
 from syncer.stats import show_stats
+from syncer.stats import stats_json
 from syncer.sync import run_sync
 from syncer.tracking import events_file_for
 from syncer.tracking import migrate_legacy_events
@@ -129,6 +125,7 @@ ReposFile = Annotated[
     Path | None, typer.Option('--repos-file', '-c', help='Use a different repo registry; replaces the default set entirely')
 ]
 JsonOutput = Annotated[bool, typer.Option('--json', help='Emit the run as JSON on stdout instead of a report')]
+ReadAsJson = Annotated[bool, typer.Option('--json', help='Output as JSON to stdout.')]
 # -v, not --all. The flag changes what is *printed*, never what is done: every repo is fetched,
 # classified and decided either way, and the set the run operates on is identical with and without
 # it. `-a` widens that set (`ls -a`, `git branch -a`, `docker ps -a`), so spelling this one `--all`
@@ -275,6 +272,7 @@ def fetch(
     epilog=examples_epilog(
         ('syncer issues', 'find repos that moved, went missing, or are on disk but not in the registry'),
         ('syncer issues && syncer check', 'read sync state only once the registry matches the disk'),
+        ('syncer issues --json', 'the same issues as JSON on stdout, for a script'),
     ),
 )
 def issues(
@@ -282,89 +280,26 @@ def issues(
         Path | None,
         typer.Option('--repos-file', '-c', help='Use a different repo registry; replaces the default set entirely'),
     ] = None,
+    as_json: ReadAsJson = False,
 ) -> None:
     """Flag repos that moved, went missing, aren't tracked, or still default to master.
 
     Compares repos.json against the filesystem and search_paths. Read-only — never writes
     repos.json; fix the reported paths yourself.
+
+    Exits 1 if any issue was found, with or without --json.
     """
-    syncer_config = resolve_config(repos_file)
-    tool_config = load_tool_config()
-    search_paths = [Path(p).expanduser() for p in syncer_config.search_paths]
-    claimed_paths = {Path(rc.path).expanduser() for rc in syncer_config.repos}
+    found = find_registry_issues(resolve_config(repos_file), load_tool_config())
+    if as_json:
+        rows = [issue.as_json() for issue in found]
+        emit_json({'issues': rows})
+        raise typer.Exit(1 if rows else 0)
 
     issues_found = 0
-
     console.print()
-
-    for repo_config in syncer_config.repos:
-        path = Path(repo_config.path).expanduser()
-        label = screen_label(repo_config)
-
-        if not path.exists():
-            found = find_repo_in_search_paths(repo_config.name, search_paths, claimed_paths)
-            if found:
-                console.print(status_line(ICON_MOVE, label, 'path mismatch', 'yellow'))
-                console.print(f'    found at {found} (update repos.json manually)')
-            else:
-                console.print(status_line(ICON_WARN, label, 'missing', 'yellow'))
-                console.print('    not here: syncer apply clones it; to drop it: syncer config edit registry')
-            issues_found += 1
-            console.print()
-            continue
-
-        if not (path / '.git').exists():
-            # A directory with no repo in it. Skipping it silently printed 'registry matches the
-            # filesystem' for a machine mid-setup, where every path is in this state — the same
-            # unmeasured all-clear the line at the bottom was rewritten to stop.
-            console.print(status_line(ICON_WARN, label, 'not cloned', 'yellow'))
-            console.print('    a directory is here but holds no repo — syncer apply clones into it')
-            issues_found += 1
-            console.print()
-            continue
-
-        # A linked worktree keeps its .git as a file. Every check below reads a clone's origin,
-        # which is the owning repo's rather than this path's.
-        if not (path / '.git').is_dir():
-            continue
-
-        repo = repo_for(repo_config, syncer_config, tool_config)
-        owner = repo.owner
-
-        # A clone pointing somewhere the registry never named is silent drift: `gh repo clone
-        # <bare-name>` resolves to the authenticated user, so a reference repo that also exists
-        # under your own account gets your fork as origin and pulls from it forever. Report
-        # only — a deliberate fork is indistinguishable from a mistake without asking.
-        actual_origin = origin_mismatch(repo)
-        if actual_origin:
-            console.print(status_line(ICON_WARN, label, 'origin mismatch', 'yellow'))
-            console.print(f'    origin is {actual_origin}')
-            console.print(f'    registry expects {repo.url} (fix the remote or repos.json manually)')
-            issues_found += 1
-            console.print()
-
-        # Only nag about master where the naming is ours to change. A third-party clone's
-        # default branch is upstream's decision and a work repo's is the org's — either way
-        # the check would report forever with nothing to do about any of them.
-        is_ours = bool(syncer_config.owner) and owner == syncer_config.owner
-        if syncer_config.owns_branch_naming and is_ours and repo.default_branch == 'master':
-            if repo.is_fork:
-                console.print(status_line(ICON_WARN, label, 'using master (fork)', 'yellow', branch='master'))
-            else:
-                console.print(status_line(ICON_WARN, label, 'using master', 'yellow', branch='master'))
-            issues_found += 1
-            console.print()
-
-    # Check for untracked repos in search paths
-    known_paths = {Path(r.path).expanduser().resolve() for r in syncer_config.repos}
-    excluded = {Path(p).expanduser().resolve() for p in syncer_config.exclude_paths}
-    for search_path in search_paths:
-        for found in find_untracked_repos(search_path, known_paths, excluded):
-            item_path = str(found).replace(str(Path.home()), '~')
-            console.print(status_line(ICON_WARN, item_path, 'untracked (not in the registry)', 'yellow'))
-            console.print()
-            issues_found += 1
-
+    for issue in found:
+        render_registry_issue(issue)
+        issues_found += 1
     console.print()
     if issues_found == 0:
         # Names what was checked and no more. This command reads the registry against the
@@ -384,6 +319,7 @@ def issues(
     epilog=examples_epilog(
         ('syncer stats', 'past runs: what synced, what stayed dirty, and which repos went stale'),
         ('syncer apply; syncer stats', 'sync, then see this run beside the earlier ones'),
+        ('syncer stats --json', 'the same history as JSON on stdout, for a script'),
     ),
 )
 def stats(
@@ -391,13 +327,19 @@ def stats(
         Path | None,
         typer.Option('--repos-file', '-c', help='Use a different repo registry; replaces the default set entirely'),
     ] = None,
+    as_json: ReadAsJson = False,
 ) -> None:
     """Show run history and repo insights: sync summary, commits, age, dirty and stale repos.
 
     History is per registry, so this reports on the same working set the sync run used.
     """
     syncer_config, repos_path = resolve_registry(repos_file)
-    show_stats(syncer_config, load_tool_config(), events_file(repos_path, repos_file))
+    tool_config = load_tool_config()
+    history = events_file(repos_path, repos_file)
+    if as_json:
+        emit_json(stats_json(syncer_config, tool_config, history))
+        return
+    show_stats(syncer_config, tool_config, history)
 
 
 @app.command(

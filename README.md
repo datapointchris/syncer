@@ -74,6 +74,8 @@ The repo-level view and `--per-branch` share the same policy engine and concurre
 
 `--json` on either verb writes the whole run to **stdout** as JSON with nothing else mixed in — the report, the per-repo detail, and the grouped failure causes with git's own stderr. The sync JSON is built from the same snapshots the event stream records, so it cannot disagree with `syncer stats` about what happened.
 
+`syncer issues --json` and `syncer stats --json` write what those commands print. `issues` gives one row per issue with its `kind`, and still exits 1 when there is one. `stats` gives the 30-day summary, each repo's commits and latest recorded status, the dirty and stale repos, and the recent runs.
+
 ## Config
 
 Two files, deliberately split. `syncer config path` prints where both resolve to.
