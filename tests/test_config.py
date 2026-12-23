@@ -340,9 +340,8 @@ class TestRegistryLocation:
         assert '--repos-file' in location.source
 
     def test_the_unprefixed_variable_is_never_consulted(self, tool_config, tmp_path, monkeypatch):
-        """syncer reads no variable that is not prefixed SYNCER_. $REPOS_JSON was a rung here and
-        came out: it is exported from ~/.env, which a process that sources no profile never sees,
-        so the layer was empty in exactly the unattended runs it existed to serve."""
+        """No variable without the SYNCER_ prefix names a registry. One such as $REPOS_JSON is
+        exported from a shell profile, so a run that sources none would resolve another registry."""
         monkeypatch.setenv('REPOS_JSON', str(tmp_path / 'shared.json'))
         monkeypatch.setattr('syncer.config.DEFAULT_REPOS_FILE', tmp_path / 'syncer' / 'repos.json')
         location = registry_location(ToolConfig())

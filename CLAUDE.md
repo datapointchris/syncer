@@ -253,9 +253,10 @@ it, and advancing it is expected.
   `repos_registry`, `default_policy`, custom `[policies.*]`, `[repo_overrides]`, and `git_timeout_seconds`.
 
 **The registry path resolves `-c/--repos-file` → `$SYNCER_REPOS_REGISTRY` → `config.toml`
-`repos_registry` → `DEFAULT_REPOS_FILE`.** syncer reads no variable that is not prefixed
-`SYNCER_`. An unprefixed rung is invisible to a systemd timer, which sources no profile.
-`TestRegistryLocation` pins that none is consulted.
+`repos_registry` → `DEFAULT_REPOS_FILE`.** No variable without the `SYNCER_`
+prefix names a registry. One shared between tools is invisible to a systemd timer, which sources
+no profile. `TestRegistryLocation` pins that none is consulted. `XDG_CONFIG_HOME` still moves the
+directory that holds both `config.toml` and `DEFAULT_REPOS_FILE`, so a timer needs it set as well.
 
 The default stays a syncer-owned XDG path, and nothing shipped here names a shared one.
 `repos_registry` is the one setting whose correct value differs per machine and whose wrong value

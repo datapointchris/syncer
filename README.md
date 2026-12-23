@@ -90,7 +90,7 @@ git_timeout_seconds = 120                # ceiling on a single git call; clones 
 
 `repos_registry` is worth setting only when another tool reads the same registry file, and then only on the machines that have it. Because it is machine-local, this file is the one thing that must **not** be shared between machines: a config naming a path only some of them have makes every run there fail on a registry that was never going to exist. Any message about a missing registry names what chose the path — `(from repos_registry in ~/.config/syncer/config.toml)` — and offers both exits, creating one there or dropping the pointer.
 
-The registry resolves in three rungs, and `-c/--repos-file` beats all of them: `$SYNCER_REPOS_REGISTRY` for this shell, `repos_registry` for this machine, then syncer's own `~/.config/syncer/repos.json`. Syncer reads no variable that is not prefixed `SYNCER_` — an unprefixed one shared between tools is invisible to any run that sources no profile, which is every unattended one.
+The registry resolves in three rungs, and `-c/--repos-file` beats all of them: `$SYNCER_REPOS_REGISTRY` for this shell, `repos_registry` for this machine, then syncer's own `~/.config/syncer/repos.json`. No variable without the `SYNCER_` prefix names a registry — one shared between tools is invisible to any run that sources no profile, which is every unattended one. `XDG_CONFIG_HOME` still moves the directory that holds both `config.toml` and the default registry. A machine that sets it in a profile must set it for unattended runs too.
 
 **`~/.config/syncer/repos.json`** — the repo registry, portable between machines. `syncer config init registry` writes an empty one; `syncer config example registry` prints an annotated one without writing it.
 

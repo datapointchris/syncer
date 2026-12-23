@@ -667,10 +667,11 @@ def registry_location(tool_config: ToolConfig, override: Path | None = None) -> 
     Takes an already-loaded ToolConfig so `config validate` can resolve the registry from the
     config it just parsed and diagnosed, instead of loading the same broken file a second time.
 
-    Every rung is syncer's own, and syncer reads no variable that is not prefixed `SYNCER_`. The
+    Every rung is syncer's own, and no variable without the `SYNCER_` prefix names a registry. The
     machine's registry belongs in config.toml rather than in a variable, because a variable
     exported from a shell profile is absent from a process that sources none, such as one a
-    systemd timer starts. config.toml reaches every process.
+    systemd timer starts. config.toml reaches every process, except that XDG_CONFIG_HOME moves the
+    directory it and the default registry sit in, so such a process needs that variable set too.
 
     The variable sits *above* the config rather than below, because the layers answer different
     questions: the variable is this shell and the config is this machine. A one-off run against
