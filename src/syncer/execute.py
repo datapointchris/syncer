@@ -1,8 +1,9 @@
 """Impure executor: perform the git op for a decided Action, enforcing the hard invariants.
 
-execute() is the only place that mutates. It re-verifies every precondition live, immediately
-before the write — never trusting the (possibly stale) BranchState from classify time — and
-refuses rather than forces when a precondition fails. The hard invariants it guarantees,
+execute() is the only place that changes a branch or a working tree in a clone the registry lists,
+or pushes from one. report.py starts the clone of a missing repo. execute() re-verifies every
+precondition live, immediately before the write — never trusting the (possibly stale) BranchState
+from classify time — and refuses rather than forces when a precondition fails. The hard invariants it guarantees,
 independent of any policy:
 
 1. Never --force / -f / --force-with-lease (no such argv is ever constructed).

@@ -11,8 +11,8 @@ The decision logic is a pure function, so it is exhaustively testable without to
 | --- | --- | --- | --- |
 | Classify | `classify.py` | impure (git reads) | Turns real repo state into `BranchState` objects. Runs the read-side remediation (a pruning fetch, the tags, and repointing `origin/HEAD`) so a renamed default resolves before anything is classified. |
 | Decide | `policy.py` | **pure** | `decide(state, policy) -> Action`. No git, no FS. A `BranchState` × a `Policy` maps to one action off a pre-vetted safe menu. Also holds the built-in policies. |
-| Execute | `execute.py` | impure (git writes) | The only place that mutates. Enforces the hard invariants (below) and refuses rather than forces. |
-| Report | `report.py` | impure (concurrency + render) | Runs classify→decide→(execute) per repo on a thread pool, sorts by attention, renders. |
+| Execute | `execute.py` | impure (git writes) | The only place that changes a branch or a working tree in a clone the registry lists, or pushes from one. Enforces the hard invariants (below) and refuses rather than forces. |
+| Report | `report.py` | impure (concurrency + render) | Runs classify→decide→(execute) per repo on a thread pool, sorts by attention, renders. Under `apply` it also starts the clone of a missing repo. |
 
 Three modules sit beside the pipeline. None can change what an action does, and `decide()`
 consults none of them: `breaker.py` (**pure**) answers whether a host is still worth asking,

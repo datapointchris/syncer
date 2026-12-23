@@ -210,4 +210,4 @@ That matrix is computed by calling the rules engine, so it is the policy rather 
 
 Policy per repo resolves in order: CLI `--policy` → machine `repo_overrides` → optional `sync_policy` hint in `repos.json` → machine `default_policy` → built-in `standard`. `syncer config show` prints which one won for every repo. The `sync_policy` hint must name a **built-in**, since the registry travels between machines and `config.toml` doesn't; `syncer config validate` enforces that.
 
-The state taxonomy is `PrimaryState` and the action catalog is `Action`, both in `src/syncer/policy.py`. The safety invariants are listed at the top of `src/syncer/execute.py`, which is the only module that writes.
+The state taxonomy is `PrimaryState` and the action catalog is `Action`, both in `src/syncer/policy.py`. The safety invariants are listed at the top of `src/syncer/execute.py`. No other module changes a branch or a working tree in a clone the registry lists, or pushes from one. The clones `apply` makes start in `src/syncer/report.py`.
