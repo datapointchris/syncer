@@ -512,7 +512,9 @@ def setup_demo_repos(base: Path) -> SyncerConfig:
         return RepoConfig(name=path.name, path=str(path), clone_url=str(bare) if bare.exists() else None)
 
     existing = [entry(d) for d in sorted(repos_dir.iterdir()) if d.is_dir()]
-    existing.append(RepoConfig(name='missing-repo', path=str(missing_path)))
+    # Nothing is ever created at this URL, so apply shows a failed clone without leaving the machine.
+    missing_url = base / 'remotes' / 'missing-repo.git'
+    existing.append(RepoConfig(name='missing-repo', path=str(missing_path), clone_url=str(missing_url)))
     return SyncerConfig(
         owner='demo',
         host='https://github.com',
