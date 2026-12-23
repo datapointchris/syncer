@@ -172,7 +172,7 @@ def policy_rules(
     """
     tool_config = load_tool_config()
     policies = resolve_policies(tool_config)
-    policy = require_known_policy(policies, name or tool_config.default_policy or 'standard')
+    policy = require_known_policy(policies, name or tool_config.default_policy)
 
     rows = rule_rows(policy, branch)
     if as_json:

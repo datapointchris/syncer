@@ -304,6 +304,10 @@ class SyncerConfig(BaseModel):
         return {Path(repo.path).expanduser() for repo in self.repos}
 
 
+# The built-in that applies where config.toml names no default_policy.
+DEFAULT_POLICY = 'standard'
+
+
 class ToolConfig(BaseModel):
     """Machine-local tool config from ~/.config/syncer/config.toml.
 
@@ -312,7 +316,7 @@ class ToolConfig(BaseModel):
     """
 
     repos_registry: str | None = None
-    default_policy: str = 'standard'
+    default_policy: str = DEFAULT_POLICY
     policies: dict[str, Policy] = {}
     # policy name -> the policy it was merged onto, for `policy show` to mark which rules a patch
     # changed. Empty for a policy defined from nothing.
@@ -324,6 +328,12 @@ class ToolConfig(BaseModel):
     # The top-level keys config.toml itself set, so `config show` can say whether a value came
     # from the file or is the built-in default. Empty when no file exists.
     set_in_file: frozenset[str] = frozenset()
+
+    @field_validator('default_policy')
+    @classmethod
+    def read_empty_as_unset(cls, name: str) -> str:
+        """The one place an empty name is handled, so every reader can take the field as it is."""
+        return name or DEFAULT_POLICY
 
 
 class ConfigError(Exception):
@@ -501,7 +511,7 @@ def parse_tool_config(raw: dict[str, Any]) -> ToolConfig:
     try:
         return ToolConfig(
             repos_registry=raw.get('repos_registry'),
-            default_policy=raw.get('default_policy', 'standard'),
+            default_policy=raw.get('default_policy', DEFAULT_POLICY),
             policies=policies,
             policy_bases=bases,
             repo_overrides=raw.get('repo_overrides', {}),
@@ -609,19 +619,27 @@ def resolve_policies(tool_config: ToolConfig) -> dict[str, Policy]:
     return merged
 
 
-def resolve_policy_name(repo_config: RepoConfig, tool_config: ToolConfig, cli_policy: str | None = None) -> str:
+class PolicyName(NamedTuple):
+    """The policy that applies to a repo, plus the setting that named it."""
+
+    name: str
+    # Printed by `config show`, and the `source` of each repo in its JSON.
+    source: str
+
+
+def resolve_policy_name(repo_config: RepoConfig, tool_config: ToolConfig, cli_policy: str | None = None) -> PolicyName:
     """Resolve which policy applies to a repo (first hit wins):
 
     1. CLI --policy   2. machine repo_overrides   3. repos.json sync_policy hint
-    4. machine default_policy   5. built-in 'standard'
+    4. machine default_policy, which is the built-in 'standard' where config.toml names none
     """
     if cli_policy:
-        return cli_policy
+        return PolicyName(cli_policy, '--policy')
     if repo_config.name in tool_config.repo_overrides:
-        return tool_config.repo_overrides[repo_config.name]
+        return PolicyName(tool_config.repo_overrides[repo_config.name], 'repo_overrides')
     if repo_config.sync_policy:
-        return repo_config.sync_policy
-    return tool_config.default_policy or 'standard'
+        return PolicyName(repo_config.sync_policy, 'registry hint')
+    return PolicyName(tool_config.default_policy, 'default_policy')
 
 
 class RegistryLocation(NamedTuple):

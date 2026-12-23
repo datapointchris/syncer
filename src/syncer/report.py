@@ -585,7 +585,7 @@ def build_repo_report(
     if not remotes:
         return lifecycle('no_remote') if include_lifecycle else None
 
-    policy_name = resolve_policy_name(repo_config, tool_config, cli_policy)
+    policy_name = resolve_policy_name(repo_config, tool_config, cli_policy).name
     policy = policies.get(policy_name)
     if policy is None:
         return RepoBranchReport(

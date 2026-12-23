@@ -190,25 +190,25 @@ class TestResolvePolicyName:
     def test_cli_flag_wins(self):
         tc = ToolConfig(default_policy='standard', repo_overrides={'myrepo': 'observe'})
         repo = self._repo(sync_policy='mirror')
-        assert resolve_policy_name(repo, tc, cli_policy='standard') == 'standard'
+        assert resolve_policy_name(repo, tc, cli_policy='standard') == ('standard', '--policy')
 
     def test_repo_override_beats_hint_and_default(self):
         tc = ToolConfig(default_policy='standard', repo_overrides={'myrepo': 'observe'})
         repo = self._repo(sync_policy='mirror')
-        assert resolve_policy_name(repo, tc) == 'observe'
+        assert resolve_policy_name(repo, tc) == ('observe', 'repo_overrides')
 
     def test_repos_json_hint_beats_default(self):
         tc = ToolConfig(default_policy='standard')
         repo = self._repo(sync_policy='mirror')
-        assert resolve_policy_name(repo, tc) == 'mirror'
+        assert resolve_policy_name(repo, tc) == ('mirror', 'registry hint')
 
     def test_machine_default_used_when_no_hint(self):
         tc = ToolConfig(default_policy='observe')
-        assert resolve_policy_name(self._repo(), tc) == 'observe'
+        assert resolve_policy_name(self._repo(), tc) == ('observe', 'default_policy')
 
     def test_falls_back_to_standard(self):
         tc = ToolConfig(default_policy='')
-        assert resolve_policy_name(self._repo(), tc) == 'standard'
+        assert resolve_policy_name(self._repo(), tc) == ('standard', 'default_policy')
 
 
 class TestSyncerConfig:

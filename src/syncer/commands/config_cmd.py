@@ -323,14 +323,14 @@ def config_show(
 
     repos: list[dict[str, Any]] = []
     for repo_config in registry.repos if registry else []:
-        policy_name = resolve_policy_name(repo_config, tool_config)
+        policy_name, source = resolve_policy_name(repo_config, tool_config)
         repos.append(
             {
                 'name': repo_config.name,
                 'path': repo_config.path,
                 'status': repo_config.status,
                 'policy': policy_name,
-                'source': policy_source(repo_config, tool_config),
+                'source': source,
                 'resolves': policy_name in known_policies,
             }
         )
@@ -384,15 +384,6 @@ def config_show(
 def setting_source(tool_config: ToolConfig, key: str) -> str:
     """Whether a top-level setting came from config.toml or is the built-in default."""
     return 'config.toml' if key in tool_config.set_in_file else 'default'
-
-
-def policy_source(repo_config, tool_config: ToolConfig) -> str:
-    """Which precedence tier supplied this repo's policy."""
-    if repo_config.name in tool_config.repo_overrides:
-        return 'repo_overrides'
-    if repo_config.sync_policy:
-        return 'registry hint'
-    return 'default_policy'
 
 
 @config_app.command(

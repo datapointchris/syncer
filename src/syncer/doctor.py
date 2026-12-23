@@ -314,7 +314,7 @@ def repos_on_disk(config: SyncerConfig, reachable: bool) -> Check:
 
 def policies_resolve(config: SyncerConfig, tool_config: ToolConfig) -> Check:
     policies = resolve_policies(tool_config)
-    default = tool_config.default_policy or 'standard'
+    default = tool_config.default_policy
     if default not in policies:
         return Check(
             'policy',
@@ -322,7 +322,7 @@ def policies_resolve(config: SyncerConfig, tool_config: ToolConfig) -> Check:
             f'default_policy {default!r} does not exist',
             hints=[f'known policies: {", ".join(sorted(policies))}'],
         )
-    unknown = {resolve_policy_name(repo, tool_config) for repo in config.repos if resolve_policy_name(repo, tool_config) not in policies}
+    unknown = {resolve_policy_name(repo, tool_config).name for repo in config.repos} - policies.keys()
     if unknown:
         return Check(
             'policy',

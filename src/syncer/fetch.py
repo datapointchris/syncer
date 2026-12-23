@@ -115,7 +115,7 @@ def build_fetch_report(
         return lifecycle('no_remote')
 
     # The policy decides only whether the fetch prunes, exactly as it does for `check`.
-    policy_name = resolve_policy_name(repo_config, tool_config, None)
+    policy_name = resolve_policy_name(repo_config, tool_config).name
     policy = policies.get(policy_name)
     if policy is None:
         return RepoBranchReport(
