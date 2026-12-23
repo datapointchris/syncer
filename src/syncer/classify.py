@@ -52,7 +52,6 @@ def classify_branch(
     current: str,
     dirty_current: bool,
     stashed: bool,
-    merge_target: str | None = None,
     tracking: dict[str, BranchTracking] | None = None,
 ) -> BranchState:
     """Measure one branch. `tracking` holds every branch the caller already read, and is read here
@@ -66,15 +65,11 @@ def classify_branch(
     worktree = None if is_current else repo.worktree_for(branch)
     worktree_dirty = worktree is not None and repo.worktree_is_dirty(worktree)
     tracked = (read_tracking(repo, branch) if tracking is None else tracking).get(branch)
-    target = merge_target or default
 
-    merged_into_target = False
     if tracked is None or not tracked.upstream:
         primary = PrimaryState.NO_UPSTREAM
     elif tracked.gone:
         primary = PrimaryState.GONE
-        if target:
-            merged_into_target = repo.contains_branch(branch, target)
     else:
         primary = primary_from_counts(tracked.ahead, tracked.behind)
 
@@ -88,7 +83,6 @@ def classify_branch(
         dirty=dirty,
         stashed=stashed,
         upstream=(tracked.upstream or None) if tracked else None,
-        merged_into_target=merged_into_target,
         worktree=worktree,
         worktree_dirty=worktree_dirty,
     )
@@ -176,7 +170,6 @@ def classify_repo(repo: Repo, policy: Policy, tree: WorkingTree | None = None, *
             current=current,
             dirty_current=dirty_current,
             stashed=stashed,
-            merge_target=policy.merge_target,
             tracking=tracking,
         )
         for branch in branches_in_scope(policy.scope, default, current, detached, tracking)

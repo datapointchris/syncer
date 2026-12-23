@@ -234,7 +234,6 @@ class TestExecuteEffects:
         repo.fetch_prune()
         state = state_for(repo, 'feature/merged')
         assert state.primary == PrimaryState.GONE
-        assert state.merged_into_target is True
         outcome = execute(Action.DELETE_LOCAL, state, repo, POLICY)
         assert outcome.status == 'done'
         assert 'feature/merged' not in repo.local_branches()
@@ -440,7 +439,7 @@ class TestExecuteRefusals:
     def test_delete_local_refused_on_default_branch(self, cloned_repo):
         repo = make_repo(cloned_repo)
         # Hand-build a GONE state for main to prove the ¬default guard holds.
-        state = BranchState(branch='main', primary=PrimaryState.GONE, is_default=True, merged_into_target=True)
+        state = BranchState(branch='main', primary=PrimaryState.GONE, is_default=True)
         outcome = execute(Action.DELETE_LOCAL, state, repo, POLICY)
         assert outcome.status == 'refused'
         assert 'main' in repo.local_branches()

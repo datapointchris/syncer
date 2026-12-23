@@ -118,7 +118,6 @@ class BranchState(BaseModel):
     dirty: bool = False
     stashed: bool = False
     upstream: str | None = None
-    merged_into_target: bool = False
     # Path of a *linked* worktree holding this branch, when one does. `is_current` covers only
     # this checkout's HEAD, so without this a branch live in a worktree is indistinguishable from
     # one nothing has checked out — the distinction invariant 9 turns on. An execute-time gate
