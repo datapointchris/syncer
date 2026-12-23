@@ -2,11 +2,10 @@ import json
 import re
 import shutil
 import subprocess
-from itertools import chain
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
-import click
 import pytest
 import typer
 from typer.testing import CliRunner
@@ -17,9 +16,9 @@ from tests.cloned_repos import make_cloned_repo
 runner = CliRunner()
 
 
-def option_names(command: click.Command) -> set[str]:
-    options = [param for param in command.params if isinstance(param, click.Option)]
-    return set(chain.from_iterable(option.opts for option in options))
+def option_names(command: Any) -> set[str]:
+    """The dashed names a command declares. An argument's name carries no dash."""
+    return {name for param in command.params for name in param.opts if name.startswith('-')}
 
 
 REPO = Path(__file__).parent.parent
@@ -86,8 +85,7 @@ class TestBareInvocation:
         writes. A flag one accepts and the other refuses would make the dry run answer a different
         question from the run it previews, so the two declare exactly the same options.
         """
-        root = typer.main.get_command(app)
-        assert isinstance(root, click.Group)
+        root: Any = typer.main.get_command(app)
         check = root.commands['check']
         apply = root.commands['apply']
 
