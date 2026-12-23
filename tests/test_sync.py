@@ -154,6 +154,7 @@ class TestRunSync:
         events = read_events(events_file)
         assert len(events) == 1
         snap = events[0].repos[0]
+        assert snap.policy == 'observe'
         assert snap.branches  # per-branch detail present
         assert snap.branches[0].branch == 'main'
 
@@ -175,6 +176,7 @@ class TestRunSync:
         run_sync(config, ToolConfig(default_policy='mirror'), apply=True, jitter=0.0, events_file=events_file)
         result = subprocess.run(['git', 'rev-list', '--count', 'origin/main..main'], cwd=repo_path, capture_output=True, text=True)
         assert result.stdout.strip() == '0'  # pushed
+        assert [branch.outcome for branch in read_events(events_file)[0].repos[0].branches] == ['done']
 
     def test_errors_render_after_synced(self, tmp_path, capsys):
         good = make_cloned_repo(tmp_path, 'aaa-good')

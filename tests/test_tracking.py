@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from syncer.tracking import BranchSnapshot
 from syncer.tracking import RepoSnapshot
 from syncer.tracking import RepoStatus
 from syncer.tracking import RunSummary
@@ -61,19 +60,6 @@ class TestRepoSnapshot:
         # it was added to make sense of.
         assert event.summary.failed == 0
 
-    def test_per_branch_snapshot_round_trip(self):
-        snap = RepoSnapshot(
-            name='r',
-            path='~/r',
-            status='synced',
-            policy='standard',
-            branches=[BranchSnapshot(branch='main', primary='synced', is_default=True, action='skip', outcome='skipped')],
-        )
-        restored = RepoSnapshot.model_validate_json(snap.model_dump_json())
-        assert restored.policy == 'standard'
-        assert restored.branches[0].branch == 'main'
-        assert restored.branches[0].outcome == 'skipped'
-
     def test_an_unreadable_line_does_not_take_the_run_down(self, tmp_path):
         """History is a side channel; the sync report is what the user asked for. A truncated
         write or a line from a version this one predates must not abort the whole run."""
@@ -101,14 +87,6 @@ class TestRepoSnapshot:
 
 
 class TestSyncRunEvent:
-    def test_round_trip_json(self):
-        event = make_event()
-        json_str = event.model_dump_json()
-        restored = SyncRunEvent.model_validate_json(json_str)
-        assert restored.config_name == event.config_name
-        assert restored.timestamp == event.timestamp
-        assert len(restored.repos) == len(event.repos)
-
     def test_dry_run_default_false(self):
         event = make_event()
         assert event.dry_run is False
