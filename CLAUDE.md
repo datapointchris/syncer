@@ -99,12 +99,13 @@ The summary line splits the same way (`N to sync` in cyan vs `N need you` in yel
 `RepoStatus.pending` exists because a `check` run recording `pulled` would write a mutation that
 never happened into the history `stats` reads.
 
-**Severity is also what the default view renders.** `needs_attention` is one expression —
-`report_severity(...) > SYNCED` — so the filter, the sort and the summary counts cannot disagree.
-`-v` shows every repo. `render_hidden_note` states the count left out, so a short report is never
-mistaken for a short registry. `--json` and the event stream still record every repo, because
-hiding is a rendering decision. A `watch_remote` branch always renders: it is opt-in and never
-affects severity.
+**The default view renders every repo above `SYNCED`, plus a few findings that never affect
+severity.** `needs_attention` (`report.py`) decides both halves. The second half is what a person should
+see without a flag even where no branch needs work, such as a `watch_remote` branch. A repo listed
+only for one of those still counts as synced in the summary line. `-v` shows every repo.
+`render_hidden_note` states the count left out, so a short report is never mistaken for a short
+registry. `--json` and the event stream still record every repo, because hiding is a rendering
+decision.
 
 **`-v`, not `--all`.** The flag changes what is *printed*, never what is operated on. `-a` widens
 the operated-on set (`ls -a`, `git branch -a`). Spelling this one `--all` would claim the default
@@ -136,8 +137,8 @@ touches a working tree, the index, HEAD or a local branch, and never pushes or c
 
 - **It never runs `git status`.** Status rewrites an index whose stat data is stale, so a failed
   fetch reports through `unfetched`, which is `failed_report` without the local counts.
-- **A missing clone is `not_cloned`, an ERROR.** `would_clone` is a WARNING because `apply` clears
-  it, and `fetch` never will.
+- **A missing clone is `not_cloned`, a WARNING**, as `would_clone` is in `check`. The clone is
+  `apply`'s to make, so a repo not cloned yet leaves the exit code at 0.
 - **Tags keep invariant 1.** A moved tag is never forced, and new tags still arrive. Git names
   the moved one only where `fetch.pruneTags` adds a tag refspec; plain auto-follow skips it
   silently. A named one lands in `moved_tags`. A floating `v1` moves on every release of its repo,
