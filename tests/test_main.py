@@ -153,6 +153,12 @@ class TestIssuesMasterCheck:
         registry = self._registry(tmp_path, repos=retired, search_paths=[str(tmp_path)])
         assert json.loads(self._run_issues(registry, monkeypatch, tmp_path).stdout) == {'issues': []}
 
+    def test_a_clone_under_an_excluded_path_is_not_untracked(self, tmp_path, monkeypatch):
+        subprocess.run(['git', 'init', str(tmp_path / 'refs' / 'reading')], capture_output=True)
+        paths = {'search_paths': [str(tmp_path)], 'exclude_paths': [str(tmp_path / 'refs')]}
+        registry = self._registry(tmp_path, owns_branch_naming=False, **paths)
+        assert json.loads(self._run_issues(registry, monkeypatch, tmp_path).stdout) == {'issues': []}
+
     def test_a_path_holding_no_repo_is_reported(self, tmp_path, monkeypatch):
         """Setting a machine up seeds gitignored files into repo paths before anything is cloned.
         Skipping those would give an all-clear to a box holding no repos."""

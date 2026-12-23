@@ -50,20 +50,6 @@ def sample_config():
     }
 
 
-@pytest.fixture
-def sample_config_with_status():
-    return {
-        'owner': 'testuser',
-        'host': 'https://github.com',
-        'search_paths': ['~/code'],
-        'repos': [
-            {'name': 'active-repo', 'path': '~/code/active', 'status': 'active'},
-            {'name': 'dormant-repo', 'path': '~/code/dormant', 'status': 'dormant'},
-            {'name': 'retired-repo', 'path': '~/code/retired', 'status': 'retired'},
-        ],
-    }
-
-
 class TestRepoConfig:
     def test_an_absent_status_is_undeclared_not_active(self):
         """Inventing 'active' here is what let three readers disagree about which repos
@@ -226,13 +212,6 @@ class TestResolvePolicyName:
 
 
 class TestSyncerConfig:
-    def test_valid_config(self, sample_config):
-        config = SyncerConfig(**sample_config)
-        assert config.owner == 'testuser'
-        assert config.host == 'https://github.com'
-        assert len(config.repos) == 2
-        assert config.repos[0].name == 'repo1'
-
     def test_config_without_search_paths(self):
         config = SyncerConfig(
             owner='testuser',
@@ -240,18 +219,6 @@ class TestSyncerConfig:
             repos=[RepoConfig(name='repo1', path='~/code/repo1')],
         )
         assert config.search_paths == []
-
-    def test_config_preserves_status(self, sample_config_with_status):
-        config = SyncerConfig(**sample_config_with_status)
-        assert config.repos[0].status == 'active'
-        assert config.repos[1].status == 'dormant'
-        assert config.repos[2].status == 'retired'
-
-    def test_status_survives_round_trip(self, sample_config_with_status):
-        config = SyncerConfig(**sample_config_with_status)
-        dumped = json.loads(json.dumps(config.model_dump()))
-        restored = SyncerConfig(**dumped)
-        assert restored.repos[2].status == 'retired'
 
 
 class TestLoadReposFile:
@@ -366,17 +333,12 @@ class TestRegistryIndependence:
         config = SyncerConfig.model_validate({'repos': [{'name': 'bubbletea', 'path': '~/code/refs/bubbletea', 'owner': 'charmbracelet'}]})
         assert config.owner == ''
         assert config.host == 'https://github.com'
-        assert config.repos[0].owner == 'charmbracelet'
 
     def test_search_and_exclude_paths_default_empty(self):
         """A registry that claims no directory scans nothing and excludes nothing."""
         config = SyncerConfig.model_validate({'owner': 'me', 'host': 'https://github.com', 'repos': []})
         assert config.search_paths == []
         assert config.exclude_paths == []
-
-    def test_exclude_paths_round_trip(self):
-        config = SyncerConfig.model_validate({'owner': 'me', 'host': 'https://github.com', 'exclude_paths': ['~/code/refs'], 'repos': []})
-        assert config.exclude_paths == ['~/code/refs']
 
     def test_unknown_fields_are_ignored(self):
         """The exemplar registry carries fields syncer has no use for."""

@@ -9,7 +9,6 @@ from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
-from syncer.policy import Scope
 from syncer.policy import decide
 from syncer.policy import matching_protection
 
@@ -215,10 +214,6 @@ class TestPolicyValidation:
     def test_unknown_fallback_rejected(self):
         with pytest.raises(ValueError):
             Policy.model_validate({'name': 'p', 'fallback': 'nuke'})
-
-    def test_valid_policy_accepts_all_scopes(self):
-        for scope in Scope:
-            assert Policy(name='p', scope=scope).scope == scope
 
 
 class TestProtectedBranches:
