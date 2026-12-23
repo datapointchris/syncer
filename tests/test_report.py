@@ -173,8 +173,8 @@ class TestBuildRepoReport:
         assert (tmp_path / 'target' / 'local.env').read_text() == 'SECRET\n'
 
     def test_a_path_carrying_git_state_stays_an_error(self, tmp_path):
-        """A linked worktree's .git is a file, so is_git_repo reads False for one. Cloning into
-        it would point the path at another repo's gitdir, so it is reported and left alone."""
+        """A linked worktree's .git is a file. Cloning into it would point the path at another
+        repo's gitdir, so it is reported and left alone."""
         make_cloned_repo(tmp_path, 'alpha')
         config = self._occupied_config(tmp_path, tmp_path / 'alpha.git', **{'.git': 'gitdir: /elsewhere\n'})
 

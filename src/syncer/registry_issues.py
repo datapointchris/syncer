@@ -19,9 +19,11 @@ from syncer.output import ICON_WARN
 from syncer.output import console
 from syncer.output import status_line
 from syncer.report import screen_label
+from syncer.repos import PathState
 from syncer.repos import find_repo_in_search_paths
 from syncer.repos import find_untracked_repos
 from syncer.repos import origin_mismatch
+from syncer.repos import path_state
 
 
 class IssueKind(StrEnum):
@@ -70,7 +72,8 @@ def find_registry_issues(config: SyncerConfig, tool_config: ToolConfig) -> Itera
         name = repo_config.name
         label = screen_label(repo_config)
 
-        if not path.exists():
+        state = path_state(path)
+        if state is PathState.ABSENT:
             found = find_repo_in_search_paths(name, search_paths, claimed_paths)
             if found:
                 yield RegistryIssue(IssueKind.PATH_MISMATCH, name, repo_config.path, label, found_path=str(found))
@@ -78,15 +81,14 @@ def find_registry_issues(config: SyncerConfig, tool_config: ToolConfig) -> Itera
                 yield RegistryIssue(IssueKind.MISSING, name, repo_config.path, label)
             continue
 
-        if not (path / '.git').exists():
-            # A directory with no repo in it, which is every path on a machine mid-setup. Skipping
-            # it would give that machine an all-clear.
+        if state is PathState.NO_REPO:
+            # Every path on a machine mid-setup. Skipping it would give that machine an all-clear.
             yield RegistryIssue(IssueKind.NOT_CLONED, name, repo_config.path, label)
             continue
 
-        # A linked worktree keeps its .git as a file. Every check below reads a clone's origin,
-        # which is the owning repo's rather than this path's.
-        if not (path / '.git').is_dir():
+        # Every check below reads a clone's origin. In a linked worktree that is the owning repo's
+        # rather than this path's.
+        if state is PathState.FOREIGN_GIT:
             continue
 
         repo = repo_for(repo_config, config, tool_config)

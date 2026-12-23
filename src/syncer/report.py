@@ -85,12 +85,14 @@ from syncer.progress import RunProgress
 from syncer.remedy import Remedy
 from syncer.remedy import remedy_for
 from syncer.repos import GitFailure
+from syncer.repos import PathState
 from syncer.repos import RefMoves
 from syncer.repos import Repo
 from syncer.repos import WorkingTree
 from syncer.repos import abort_running_commands
 from syncer.repos import find_repo_in_search_paths
 from syncer.repos import origin_mismatch
+from syncer.repos import path_state
 from syncer.repos import reset_abort
 
 DEFAULT_JOBS = 16
@@ -546,14 +548,13 @@ def build_repo_report(
     # A directory standing where a repo belongs is a repo waiting to be cloned, not a broken one:
     # setting a machine up seeds its gitignored files before the clones exist, and `git clone`
     # declines a non-empty destination outright.
-    occupied = repo.exists and not repo.is_git_repo
-    if occupied and (path / '.git').exists():
-        # Git state syncer will not write into — a linked worktree's .git file, or one it cannot
-        # read. Reserved for that, so `not_git` now means something syncer has no clone for.
+    state = path_state(path)
+    if state is PathState.FOREIGN_GIT:
         return lifecycle('not_git') if include_lifecycle else None
-    if not repo.is_git_repo:
+    if state is not PathState.CLONE:
         if not include_lifecycle:
             return None
+        occupied = state is PathState.NO_REPO
         found = find_repo_in_search_paths(repo.name, search_paths, claimed_paths)
         if found:
             return lifecycle('path_mismatch', f'found at {found} (update repos.json manually)')

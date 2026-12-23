@@ -183,22 +183,6 @@ class TestSummaryBar:
 
 
 class TestRepo:
-    def test_exists(self, tmp_path):
-        repo = make_repo(tmp_path)
-        assert repo.exists is True
-
-    def test_not_exists(self, tmp_path):
-        repo = make_repo(tmp_path / 'nope')
-        assert repo.exists is False
-
-    def test_is_git_repo(self, git_repo):
-        repo = make_repo(git_repo)
-        assert repo.is_git_repo is True
-
-    def test_is_not_git_repo(self, tmp_path):
-        repo = make_repo(tmp_path)
-        assert repo.is_git_repo is False
-
     def test_current_branch(self, git_repo):
         repo = make_repo(git_repo)
         branch = repo.current_branch
@@ -1066,8 +1050,8 @@ class TestCloneIntoExisting:
         assert repo.is_dirty is True
 
     def test_never_writes_where_git_state_already_lives(self, tmp_path, seeded_origin):
-        """A linked worktree keeps its .git as a file, so `is_git_repo` reads False for one.
-        Running `git init` there would point the path at another repo's gitdir."""
+        """A linked worktree keeps its .git as a file. Running `git init` there would point the
+        path at another repo's gitdir."""
         target = occupied(tmp_path, **{'.git': 'gitdir: /somewhere/else\n'})
 
         ok, err = self._repo(target, seeded_origin).clone_into_existing()

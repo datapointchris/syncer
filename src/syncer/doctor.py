@@ -56,7 +56,9 @@ from syncer.output import hint
 from syncer.output import success
 from syncer.repos import MIN_GIT_VERSION
 from syncer.repos import GitFailure
+from syncer.repos import PathState
 from syncer.repos import parse_git_version
+from syncer.repos import path_state
 from syncer.repos import run_command
 
 # Deliberately not git_timeout_seconds. That is sized for fetching a large monorepo over a VPN (120s by
@@ -289,15 +291,25 @@ def repos_on_disk(config: SyncerConfig, reachable: bool) -> Check:
             'the registry lists no repos yet',
             hints=['add them by hand, or scan a directory you already have: syncer config scan ~/code'],
         )
-    # Keyed on `.git`, not on the path: setting a machine up seeds gitignored files into repo
-    # paths before anything is cloned, so a directory standing there is not a clone. Counting one
-    # as present is a clean bill of health for a box that holds no repos at all.
-    missing = [repo for repo in repos if not (Path(repo.path).expanduser() / '.git').exists()]
-    if not missing:
+    states = {repo.path: path_state(Path(repo.path).expanduser()) for repo in repos}
+    unusable = [repo for repo in repos if states[repo.path] is PathState.FOREIGN_GIT]
+    missing = [repo for repo in repos if states[repo.path] in (PathState.ABSENT, PathState.NO_REPO)]
+    if not missing and not unusable:
         return Check('clones', Status.OK, f'all {len(repos)} repos present')
-    summary = f'{len(repos) - len(missing)} of {len(repos)} repos present, {len(missing)} missing'
-    hints = ['clone them: syncer apply'] if reachable else ['fix the reachability failure above first — cloning will fail the same way']
-    return Check('clones', Status.WARN, summary, detail=[repo.name for repo in missing[:6]], hints=hints)
+    summary = f'{len(repos) - len(missing) - len(unusable)} of {len(repos)} repos present'
+    detail = []
+    hints = []
+    if missing:
+        summary += f', {len(missing)} missing'
+        detail += [repo.name for repo in missing[:6]]
+        hints.append(
+            'clone them: syncer apply' if reachable else 'fix the reachability failure above first — cloning will fail the same way'
+        )
+    if unusable:
+        summary += f', {len(unusable)} not a clone'
+        detail += [f'{repo.name}: its .git is not a directory' for repo in unusable[:6]]
+        hints.append("a linked worktree's .git is a file, and syncer needs the clone's own path: syncer config edit registry")
+    return Check('clones', Status.WARN, summary, detail=detail, hints=hints)
 
 
 def policies_resolve(config: SyncerConfig, tool_config: ToolConfig) -> Check:

@@ -9,6 +9,8 @@ import subprocess
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum
+from enum import auto
 from functools import cache
 from functools import cached_property
 from itertools import batched
@@ -168,6 +170,29 @@ def origin_mismatch(repo: Repo) -> str | None:
     if actual is None or normalize_remote_url(actual) == normalize_remote_url(repo.url):
         return None
     return actual
+
+
+class PathState(Enum):
+    """What a registry entry's path holds. `apply` clones only into the first two."""
+
+    ABSENT = auto()
+    # Something is here with no `.git` in it, as where setting a machine up seeds a repo's
+    # gitignored files before the clone exists.
+    NO_REPO = auto()
+    # A `.git` that is no directory: a linked worktree keeps its own as a file. `git init` here
+    # would write through that link into the repo that owns it.
+    FOREIGN_GIT = auto()
+    CLONE = auto()
+
+
+def path_state(path: Path) -> PathState:
+    """Read a registry path's state from the filesystem alone, running no git."""
+    git_dir = path / '.git'
+    if git_dir.is_dir():
+        return PathState.CLONE
+    if git_dir.exists():
+        return PathState.FOREIGN_GIT
+    return PathState.NO_REPO if path.exists() else PathState.ABSENT
 
 
 def same_dir(left: str | Path, right: str | Path) -> bool:
@@ -341,14 +366,6 @@ class Repo:
         if result.returncode != 0 and not probe:
             self.failures.append(GitFailure(argv=args, returncode=result.returncode, stderr=result.stderr.strip()))
         return result
-
-    @property
-    def exists(self) -> bool:
-        return self.path.exists()
-
-    @property
-    def is_git_repo(self) -> bool:
-        return (self.path / '.git').is_dir()
 
     def remotes(self) -> list[str] | None:
         """Configured remote names, or None when git could not be asked.
@@ -879,7 +896,7 @@ class Repo:
         """
         git_dir = self.path / '.git'
         if git_dir.exists():
-            # A linked worktree keeps its .git as a *file*, so is_git_repo reads False for one.
+            # Checked live, right before the write. A linked worktree keeps its .git as a *file*.
             # `git init` there succeeds and reinitializes the repo that owns it through the
             # gitdir link, after which remote add and checkout would run against that repo.
             return False, f'{git_dir} already exists'

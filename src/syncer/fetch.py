@@ -54,9 +54,11 @@ from syncer.report import report_severity
 from syncer.report import run_pool
 from syncer.report import screen_label
 from syncer.report import skipped_report
+from syncer.repos import PathState
 from syncer.repos import RefMoves
 from syncer.repos import Repo
 from syncer.repos import origin_mismatch
+from syncer.repos import path_state
 
 UPDATED = 'updated'
 CURRENT = 'current'
@@ -95,16 +97,17 @@ def build_fetch_report(
 
     label = screen_label(repo_config)
     repo = repo_for(repo_config, config, tool_config)
-    path = repo.path
 
     def lifecycle(status: str, detail: str | None = None) -> RepoBranchReport:
         return RepoBranchReport(
             label=label, path=repo_config.path, name=repo_config.name, lifecycle=status, lifecycle_detail=detail, expected_url=repo.url
         )
 
-    if not repo.is_git_repo:
-        # A `.git` file is a linked worktree or git state syncer cannot read, not a missing clone.
-        return lifecycle('not_git') if (path / '.git').exists() else lifecycle(NOT_CLONED, '`syncer apply` clones it, and fetch never does')
+    state = path_state(repo.path)
+    if state is PathState.FOREIGN_GIT:
+        return lifecycle('not_git')
+    if state is not PathState.CLONE:
+        return lifecycle(NOT_CLONED, '`syncer apply` clones it, and fetch never does')
     remotes = repo.remotes()
     if remotes is None:
         return unfetched(repo, label, repo_config, 'cannot read this repo (git failed)')

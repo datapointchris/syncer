@@ -161,8 +161,9 @@ is ever deleted.
 - **A file the repo neither tracks nor ignores is kept, and the fresh clone is dirty.** Requiring
   a clean tree was the alternative, and it is the only design that would delete a user's file.
 - **`not_git` is reserved for a path already holding git state.** A linked worktree keeps its
-  `.git` as a *file*, so `is_git_repo` reads False. `git init` there succeeds against the owning
-  repo through the gitdir link.
+  `.git` as a *file*. `git init` there succeeds against the owning repo through the gitdir link.
+  `path_state` (`repos.py`) tells that apart from a clone, a directory with no repo and nothing
+  at all. `check`, `apply`, `fetch`, `issues`, `doctor` and `stats` all ask it.
 - **`check` says `would clone` at WARNING, and names the entry count**, so a box mid-setup exits 0.
 
 ## Safety invariants (execute.py)

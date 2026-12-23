@@ -15,8 +15,10 @@ from syncer.output import LINE_WIDTH
 from syncer.output import RUN_COUNTERS
 from syncer.output import console
 from syncer.report import screen_label
+from syncer.repos import PathState
 from syncer.repos import Repo
 from syncer.repos import forks_on_github
+from syncer.repos import path_state
 from syncer.tracking import RepoSnapshot
 from syncer.tracking import SyncRunEvent
 from syncer.tracking import find_stale_repos
@@ -251,7 +253,7 @@ def repo_rows(config: SyncerConfig, tool_config: ToolConfig, events: list[SyncRu
     rows = []
     for repo_config in config.unretired_repos():
         path = Path(repo_config.path).expanduser()
-        clone = repo_for(repo_config, config, tool_config) if (path / '.git').is_dir() else None
+        clone = repo_for(repo_config, config, tool_config) if path_state(path) is PathState.CLONE else None
         last_commit = clone.last_commit_date if clone else None
         rows.append(
             RepoRow(

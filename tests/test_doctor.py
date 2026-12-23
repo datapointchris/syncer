@@ -191,14 +191,16 @@ class TestClonesAndPolicy:
         assert '0 of 3' in clones.summary
         assert 'syncer apply' in ' '.join(clones.hints)
 
-    def test_a_seeded_directory_does_not_count_as_a_clone(self, isolated, tmp_path):
-        """A restore drops gitignored files at a repo path before the repo exists. Keying on the
-        path made doctor report every repo present on a box that held none of them."""
+    @pytest.mark.parametrize(('name', 'content'), [('local.env', 'SECRET\n'), ('.git', 'gitdir: /elsewhere\n')])
+    def test_a_directory_that_is_no_clone_does_not_count_as_one(self, isolated, tmp_path, name, content):
+        """A restore drops gitignored files at a repo path before the repo exists, and a linked
+        worktree keeps its .git as a file. Counting either as present is a clean bill of health
+        for a box that syncer cannot sync."""
         bare = bare_repo(tmp_path, 'api')
-        seeded = tmp_path / 'api'
-        seeded.mkdir()
-        (seeded / 'local.env').write_text('SECRET\n')
-        write_registry(isolated, repos=[{'name': 'api', 'path': str(seeded), 'clone_url': str(bare)}])
+        occupied = tmp_path / 'api'
+        occupied.mkdir()
+        (occupied / name).write_text(content)
+        write_registry(isolated, repos=[{'name': 'api', 'path': str(occupied), 'clone_url': str(bare)}])
 
         [clones] = checks_named(run_doctor(), 'clones')
 
