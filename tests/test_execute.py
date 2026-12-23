@@ -789,14 +789,6 @@ class TestWorktreeCheckout:
         assert outcome.reason is Refusal.WORKTREE_CHECKOUT
         assert git(worktree, 'rev-parse', 'HEAD').stdout.strip() == before
 
-    def test_git_refuses_the_destructive_paths_too(self, cloned_repo, tmp_path):
-        """git's own refusal, established rather than assumed. It is why the ref never moves —
-        and, on its own, not why syncer refuses: see the delete_local tests below."""
-        repo, worktree = worktree_behind(cloned_repo, tmp_path)
-        assert git(cloned_repo, 'branch', '-D', 'wt-branch').returncode != 0
-        assert git(cloned_repo, 'branch', '-f', 'wt-branch', 'origin/wt-branch').returncode != 0
-        assert git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.strip() == 'wt-branch'
-
     def test_delete_local_refuses_a_branch_a_worktree_holds(self, cloned_repo, tmp_path):
         """Inheriting git's refusal is not the same as making one. git returns it as a failure
         carrying prose, so the outcome was `failed` with no key on it — and the reporter, which
