@@ -23,6 +23,7 @@ from syncer.policy import PrimaryState
 from syncer.policy import Scope
 from syncer.remedy import Remedy
 from syncer.report import BranchRow
+from syncer.report import Lifecycle
 from syncer.report import RepoBranchReport
 from syncer.report import Severity
 from syncer.report import apply_line
@@ -279,7 +280,7 @@ class TestFailureSummary:
             path=f'~/{name}',
             name=name,
             expected_url=url,
-            lifecycle='clone_failed',
+            lifecycle=Lifecycle.CLONE_FAILED,
             failures=[GitFailure(argv=('clone',), returncode=128, stderr=stderr)],
         )
 

@@ -13,15 +13,14 @@ from syncer.output import Tally
 from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import PrimaryState
-from syncer.report import LIFECYCLE_STYLE
 from syncer.report import BranchRow
+from syncer.report import Lifecycle
 from syncer.report import RepoBranchReport
 from syncer.report import attention_tally
 from syncer.report import gather_reports
 from syncer.repos import GitFailure
 from syncer.sync import FAILED_STATUSES
 from syncer.sync import ISSUE_STATUSES
-from syncer.sync import LIFECYCLE_TO_STATUS
 from syncer.sync import operation_status
 from syncer.sync import repo_status
 from syncer.sync import run_sync
@@ -44,7 +43,7 @@ def config_for(paths: list[Path]) -> SyncerConfig:
 
 
 def lifecycle_report(status: str) -> RepoBranchReport:
-    return RepoBranchReport(label='r', path='~/r', name='r', lifecycle=status)
+    return RepoBranchReport(label='r', path='~/r', name='r', lifecycle=Lifecycle(status))
 
 
 class TestRepoStatus:
@@ -120,11 +119,6 @@ class TestRepoStatus:
             for action in actions
         ]
         assert operation_status(RepoBranchReport(label='r', path='~/r', name='r', rows=rows)) == status
-
-    def test_every_lifecycle_status_has_a_tracking_status(self):
-        """A key in one map and not the other is a KeyError at repo_status, on a run that has
-        already done all its git work."""
-        assert set(LIFECYCLE_STYLE) == set(LIFECYCLE_TO_STATUS)
 
 
 class TestSnapshot:
@@ -277,7 +271,7 @@ class TestTheLiveTallyAndTheSummaryLineAgree:
     """
 
     def _lifecycle(self, status: str) -> RepoBranchReport:
-        return RepoBranchReport(label='r', path='~/r', name='r', lifecycle=status)
+        return RepoBranchReport(label='r', path='~/r', name='r', lifecycle=Lifecycle(status))
 
     def _cases(self) -> dict[str, RepoBranchReport]:
         failure = GitFailure(argv=('fetch',), returncode=128, stderr='Authentication failed')

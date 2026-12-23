@@ -35,8 +35,10 @@ from concurrent.futures import as_completed
 from dataclasses import dataclass
 from dataclasses import field
 from enum import IntEnum
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 
 from rich.markup import escape
 
@@ -94,6 +96,7 @@ from syncer.repos import find_repo_in_search_paths
 from syncer.repos import origin_mismatch
 from syncer.repos import path_state
 from syncer.repos import reset_abort
+from syncer.tracking import RepoStatus
 
 DEFAULT_JOBS = 16
 # Upper bound on the random pre-fetch delay each worker sleeps, to desynchronize the initial
@@ -117,16 +120,44 @@ class Severity(IntEnum):
     ERROR = 3
 
 
-# Lifecycle statuses for repos that never reach branch classification.
-LIFECYCLE_STYLE = {
-    'would_clone': (ICON_DOWNLOAD, 'cyan', 'would clone', Severity.WARNING),
-    'cloned': (ICON_DOWNLOAD, 'green', 'cloned', Severity.OPERATION),
-    'clone_failed': (ICON_ERR, 'red', 'clone failed', Severity.ERROR),
-    'path_mismatch': (ICON_MOVE, 'yellow', 'path mismatch', Severity.WARNING),
-    'not_git': (ICON_ERR, 'red', 'not a git repository', Severity.ERROR),
-    'no_remote': (ICON_ERR, 'red', 'no remote', Severity.ERROR),
-    # `fetch` only. It never clones, and the clone is `apply`'s to make, as `would_clone` is in `check`.
-    'not_cloned': (ICON_WARN, 'yellow', 'not cloned', Severity.WARNING),
+class Lifecycle(StrEnum):
+    """Why a repo never reached branch classification. `fetch --json` prints the value as its status."""
+
+    WOULD_CLONE = 'would_clone'
+    CLONED = 'cloned'
+    CLONE_FAILED = 'clone_failed'
+    PATH_MISMATCH = 'path_mismatch'
+    NOT_GIT = 'not_git'
+    NO_REMOTE = 'no_remote'
+    # `fetch` only. It never clones, and the clone is `apply`'s to make, as WOULD_CLONE is in `check`.
+    NOT_CLONED = 'not_cloned'
+
+
+class LifecycleDoc(NamedTuple):
+    """Everything syncer decides about one lifecycle, so a new one is one record.
+
+    Every field is required. A lifecycle has to say how it renders, how urgent it is, what run
+    history records and which counter it lands in.
+    """
+
+    icon: str
+    color: str
+    text: str
+    severity: Severity
+    # What run history records for it.
+    status: RepoStatus
+    # The repo's state could not be established, so it is counted apart from the repos needing work.
+    unverified: bool
+
+
+LIFECYCLE_DOCS: dict[Lifecycle, LifecycleDoc] = {
+    Lifecycle.WOULD_CLONE: LifecycleDoc(ICON_DOWNLOAD, 'cyan', 'would clone', Severity.WARNING, status='missing', unverified=False),
+    Lifecycle.CLONED: LifecycleDoc(ICON_DOWNLOAD, 'green', 'cloned', Severity.OPERATION, status='cloned', unverified=False),
+    Lifecycle.CLONE_FAILED: LifecycleDoc(ICON_ERR, 'red', 'clone failed', Severity.ERROR, status='clone_failed', unverified=True),
+    Lifecycle.PATH_MISMATCH: LifecycleDoc(ICON_MOVE, 'yellow', 'path mismatch', Severity.WARNING, status='path_mismatch', unverified=False),
+    Lifecycle.NOT_GIT: LifecycleDoc(ICON_ERR, 'red', 'not a git repository', Severity.ERROR, status='not_git', unverified=False),
+    Lifecycle.NO_REMOTE: LifecycleDoc(ICON_ERR, 'red', 'no remote', Severity.ERROR, status='no_remote', unverified=False),
+    Lifecycle.NOT_CLONED: LifecycleDoc(ICON_WARN, 'yellow', 'not cloned', Severity.WARNING, status='missing', unverified=False),
 }
 
 # Icon says *what* the branch is; color says *who has to act* (below). Splitting the two is
@@ -202,7 +233,7 @@ class RepoBranchReport:
     error_detail: str | None = None
     # Every git call that failed while building this report, for the grouped failure summary.
     failures: list[GitFailure] = field(default_factory=list)
-    lifecycle: str | None = None
+    lifecycle: Lifecycle | None = None
     lifecycle_detail: str | None = None
     # The clone's actual origin when it disagrees with the registry, and what was expected.
     # Deliberately NOT a lifecycle status: a repo pointing at the wrong upstream is otherwise
@@ -241,7 +272,7 @@ def is_unverified(report: RepoBranchReport) -> bool:
     if report.skipped is not None:
         return True
     if report.lifecycle:
-        return report.lifecycle == 'clone_failed'
+        return LIFECYCLE_DOCS[report.lifecycle].unverified
     return bool(report.error and report.failures)
 
 
@@ -374,7 +405,7 @@ def report_severity(report: RepoBranchReport) -> Severity:
     if report.error:
         return Severity.ERROR
     if report.lifecycle:
-        return LIFECYCLE_STYLE[report.lifecycle][3]
+        return LIFECYCLE_DOCS[report.lifecycle].severity
     branch_severity = max((row_severity(row) for row in report.rows), default=Severity.SYNCED)
     if report.origin_mismatch:
         return max(branch_severity, Severity.WARNING)
@@ -532,7 +563,7 @@ def build_repo_report(
     repo = repo_for(repo_config, config, tool_config)
     path = repo.path
 
-    def lifecycle(status: str, detail: str | None = None) -> RepoBranchReport:
+    def lifecycle(status: Lifecycle, detail: str | None = None) -> RepoBranchReport:
         # Carries the url and any recorded failures so a clone rejection can be grouped by cause
         # with everything else that failed this run, rather than only existing as detail text.
         return RepoBranchReport(
@@ -550,14 +581,14 @@ def build_repo_report(
     # declines a non-empty destination outright.
     state = path_state(path)
     if state is PathState.FOREIGN_GIT:
-        return lifecycle('not_git') if include_lifecycle else None
+        return lifecycle(Lifecycle.NOT_GIT) if include_lifecycle else None
     if state is not PathState.CLONE:
         if not include_lifecycle:
             return None
         occupied = state is PathState.NO_REPO
         found = find_repo_in_search_paths(repo.name, search_paths, claimed_paths)
         if found:
-            return lifecycle('path_mismatch', f'found at {found} (update repos.json manually)')
+            return lifecycle(Lifecycle.PATH_MISMATCH, f'found at {found} (update repos.json manually)')
         if apply:
             # repo.url, not contacted_url: there is no clone yet, so there is no origin to read —
             # and asking git for one inside a directory that does not exist raises.
@@ -570,20 +601,20 @@ def build_repo_report(
                 # Which mechanism ran: a clone into an occupied directory can come out dirty on
                 # files that were already there, and a plain one never can.
                 landed = f'cloned into the existing directory at {path}' if occupied else f'cloned to {path}'
-                return lifecycle('cloned', landed)
+                return lifecycle(Lifecycle.CLONED, landed)
             if repo.failures:
                 breaker.record_failure(repo.url, repo.failures[-1])
             # Name the URL as well as the error: a wrong url_template or an empty registry
             # owner produces a URL that git rejects for reasons its message alone never
             # explains ('repository not found' reads as a permissions problem).
             detail = f'{repo.url}\n{err}' if err else f'{repo.url}\ngit clone failed with no output'
-            return lifecycle('clone_failed', detail)
-        return lifecycle('would_clone', occupied_note(path) if occupied else None)
+            return lifecycle(Lifecycle.CLONE_FAILED, detail)
+        return lifecycle(Lifecycle.WOULD_CLONE, occupied_note(path) if occupied else None)
     remotes = repo.remotes()
     if remotes is None:
         return failed_report(repo, label, repo_config, 'cannot read this repo (git failed)')
     if not remotes:
-        return lifecycle('no_remote') if include_lifecycle else None
+        return lifecycle(Lifecycle.NO_REMOTE) if include_lifecycle else None
 
     policy_name = resolve_policy_name(repo_config, tool_config, cli_policy).name
     policy = policies.get(policy_name)
@@ -907,8 +938,8 @@ def render_remedy(remedy: Remedy) -> None:
 
 def render_report(report: RepoBranchReport, apply: bool) -> None:
     if report.lifecycle:
-        icon, color, message, _ = LIFECYCLE_STYLE[report.lifecycle]
-        console.print(f'[{color}]{icon}  {report.label} — {message}[/{color}]')
+        doc = LIFECYCLE_DOCS[report.lifecycle]
+        console.print(f'[{doc.color}]{doc.icon}  {report.label} — {doc.text}[/{doc.color}]')
         for line in report.lifecycle_detail.splitlines() if report.lifecycle_detail else []:
             # escape(): the detail can carry raw git stderr, and Rich would swallow anything in
             # square brackets as a style tag. soft_wrap: Rich's own wrapping breaks mid-URL and

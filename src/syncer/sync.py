@@ -24,6 +24,7 @@ from syncer.output import emit_json
 from syncer.output import print_summary_bar
 from syncer.report import DEFAULT_JITTER_SECONDS
 from syncer.report import DEFAULT_JOBS
+from syncer.report import LIFECYCLE_DOCS
 from syncer.report import RepoBranchReport
 from syncer.report import Severity
 from syncer.report import failures_json
@@ -46,19 +47,10 @@ from syncer.tracking import dirty_since_last_run
 from syncer.tracking import emit_event
 from syncer.tracking import stale_repos
 
-LIFECYCLE_TO_STATUS: dict[str, RepoStatus] = {
-    'would_clone': 'missing',
-    'not_cloned': 'missing',
-    'cloned': 'cloned',
-    'clone_failed': 'clone_failed',
-    'path_mismatch': 'path_mismatch',
-    'not_git': 'not_git',
-    'no_remote': 'no_remote',
-}
-ISSUE_STATUSES = {'issues', 'not_git', 'no_remote', 'path_mismatch', 'missing'}
+ISSUE_STATUSES = {'issues'} | {doc.status for doc in LIFECYCLE_DOCS.values() if doc.severity >= Severity.WARNING and not doc.unverified}
 # Counted apart from ISSUE_STATUSES: these are runs where syncer could not find out, which is
 # a different thing from finding out that a repo needs attention.
-FAILED_STATUSES = {'clone_failed', 'unverified'}
+FAILED_STATUSES = {'unverified'} | {doc.status for doc in LIFECYCLE_DOCS.values() if doc.unverified}
 
 
 def operation_status(report: RepoBranchReport) -> RepoStatus:
@@ -89,7 +81,7 @@ def operation_status(report: RepoBranchReport) -> RepoStatus:
 
 def repo_status(report: RepoBranchReport) -> RepoStatus:
     if report.lifecycle:
-        return LIFECYCLE_TO_STATUS[report.lifecycle]
+        return LIFECYCLE_DOCS[report.lifecycle].status
     if report.skipped or report.error:
         # is_unverified rather than a second copy of the rule: it keys on git having failed, not
         # on the report being empty, since an unknown policy also produces no rows and that is a

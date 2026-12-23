@@ -43,6 +43,7 @@ from syncer.output import print_summary_bar
 from syncer.policy import Policy
 from syncer.report import DEFAULT_JITTER_SECONDS
 from syncer.report import DEFAULT_JOBS
+from syncer.report import Lifecycle
 from syncer.report import RepoBranchReport
 from syncer.report import Severity
 from syncer.report import failures_json
@@ -62,7 +63,6 @@ from syncer.repos import path_state
 
 UPDATED = 'updated'
 CURRENT = 'current'
-NOT_CLONED = 'not_cloned'
 
 
 def unfetched(repo: Repo, label: str, repo_config: RepoConfig, error: str, policy_name: str | None = None) -> RepoBranchReport:
@@ -98,21 +98,21 @@ def build_fetch_report(
     label = screen_label(repo_config)
     repo = repo_for(repo_config, config, tool_config)
 
-    def lifecycle(status: str, detail: str | None = None) -> RepoBranchReport:
+    def lifecycle(status: Lifecycle, detail: str | None = None) -> RepoBranchReport:
         return RepoBranchReport(
             label=label, path=repo_config.path, name=repo_config.name, lifecycle=status, lifecycle_detail=detail, expected_url=repo.url
         )
 
     state = path_state(repo.path)
     if state is PathState.FOREIGN_GIT:
-        return lifecycle('not_git')
+        return lifecycle(Lifecycle.NOT_GIT)
     if state is not PathState.CLONE:
-        return lifecycle(NOT_CLONED, '`syncer apply` clones it, and fetch never does')
+        return lifecycle(Lifecycle.NOT_CLONED, '`syncer apply` clones it, and fetch never does')
     remotes = repo.remotes()
     if remotes is None:
         return unfetched(repo, label, repo_config, 'cannot read this repo (git failed)')
     if not remotes:
-        return lifecycle('no_remote')
+        return lifecycle(Lifecycle.NO_REMOTE)
 
     # The policy decides only whether the fetch prunes, exactly as it does for `check`.
     policy_name = resolve_policy_name(repo_config, tool_config).name
@@ -171,15 +171,15 @@ def summary_counts(reports: list[RepoBranchReport]) -> dict[str, int]:
     return {
         CURRENT: outcomes[CURRENT],
         UPDATED: outcomes[UPDATED],
-        NOT_CLONED: outcomes[NOT_CLONED],
-        'not_fetched': len(reports) - outcomes[CURRENT] - outcomes[UPDATED] - outcomes[NOT_CLONED],
+        Lifecycle.NOT_CLONED: outcomes[Lifecycle.NOT_CLONED],
+        'not_fetched': len(reports) - outcomes[CURRENT] - outcomes[UPDATED] - outcomes[Lifecycle.NOT_CLONED],
         'stale_tags': sum(len(report.moved_tags) for report in reports),
     }
 
 
 def needs_attention(report: RepoBranchReport) -> bool:
     """Shown without `-v`: a repo not fetched, one not cloned yet, or one whose new tags did not arrive."""
-    return report_severity(report) is Severity.ERROR or report.lifecycle == NOT_CLONED or report.tag_fetch_error is not None
+    return report_severity(report) is Severity.ERROR or report.lifecycle is Lifecycle.NOT_CLONED or report.tag_fetch_error is not None
 
 
 def visible_reports(reports: list[RepoBranchReport], verbose: bool) -> list[RepoBranchReport]:
@@ -207,8 +207,8 @@ def print_summary_line(counts: dict[str, int]) -> None:
     parts = [f'[green]{ICON_OK}  {counts[CURRENT]} current[/green]']
     if counts[UPDATED]:
         parts.append(f'[cyan]{ICON_PULL}  {counts[UPDATED]} updated[/cyan]')
-    if counts[NOT_CLONED]:
-        parts.append(f'[yellow]{ICON_WARN}  {counts[NOT_CLONED]} not cloned[/yellow]')
+    if counts[Lifecycle.NOT_CLONED]:
+        parts.append(f'[yellow]{ICON_WARN}  {counts[Lifecycle.NOT_CLONED]} not cloned[/yellow]')
     if counts['not_fetched']:
         parts.append(f'[red]{ICON_ERR}  {counts["not_fetched"]} not fetched[/red]')
     if counts['stale_tags']:
