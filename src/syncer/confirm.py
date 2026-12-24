@@ -1,21 +1,20 @@
 """Ask y/N before `apply` runs the action of a `prompt:` rule.
 
-A worker thread asks, and the main thread answers. The main thread already owns the terminal,
-since it renders everything. Python delivers signals to the main thread only, so a worker
-waiting on stdin would never see Ctrl-C, and run_pool's shutdown would wait on it forever.
+The questions wait until every repo has been swept, and the run lock is released while they are
+open. A question can stay open for as long as nobody answers it, so nothing may wait on it: no
+worker, and no other syncer run.
 
-With no terminal on stdin and stderr, as under a timer, nothing is asked and every answer is
-NO_TERMINAL, so an unattended run skips the prompted actions rather than hanging.
+Under `--yes` no rule asks, and `--no-input` skips every prompted action unasked. With no terminal
+on stdin and stderr, as under a timer, nothing is asked either. So an unattended run skips the
+prompted actions rather than hanging.
 """
 
 from __future__ import annotations
 
-import queue
 import sys
-import threading
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
-from dataclasses import field
 from enum import StrEnum
 
 from rich.console import Console
@@ -23,7 +22,7 @@ from rich.text import Text
 
 from syncer.output import err_console
 from syncer.policy import Action
-from syncer.progress import RunProgress
+from syncer.run_lock import RunLock
 
 
 class Answer(StrEnum):
@@ -33,14 +32,19 @@ class Answer(StrEnum):
     NO = 'no'
     # Declines this question and every later one this run. The run itself goes on.
     QUIT = 'quit'
+    # Ctrl-C at a question declines every question, the ones already answered yes included.
+    INTERRUPTED = 'interrupted'
     NO_TERMINAL = 'no_terminal'
+    NO_INPUT = 'no_input'
 
 
 ANSWER_TEXT: dict[Answer, str] = {
     Answer.YES: 'you answered yes',
     Answer.NO: 'you answered no',
     Answer.QUIT: 'you quit the prompts',
-    Answer.NO_TERMINAL: 'no terminal to ask on',
+    Answer.INTERRUPTED: 'interrupted before it ran',
+    Answer.NO_TERMINAL: 'no terminal to ask on; --yes runs it',
+    Answer.NO_INPUT: 'not asked under --no-input; --yes runs it',
 }
 
 # Enter alone is no, as the capital N in CHOICES says.
@@ -55,6 +59,9 @@ REPLIES: dict[str, Answer] = {
 }
 CHOICES = '(y, N, q)'
 
+# Answers every question of one run at once, in order.
+Answerer = Callable[[list['Question']], list[Answer]]
+
 
 @dataclass(frozen=True)
 class Question:
@@ -67,80 +74,70 @@ class Question:
         return f'{self.repo}  {self.action.value} {self.branch} — {self.detail}? {CHOICES} '
 
 
-@dataclass
-class Waiting:
-    question: Question
-    answered: threading.Event = field(default_factory=threading.Event)
-    # QUIT until the main thread reads a reply, so a question the run abandons declines its action.
-    answer: Answer = Answer.QUIT
+def terminal_can_ask() -> bool:
+    """Whether someone can see a question on stderr and answer it on stdin.
+
+    The streams themselves are tested, so a color setting such as FORCE_COLOR cannot send a
+    question into a log file and wait on it.
+    """
+    return sys.stdin is not None and sys.stdin.isatty() and sys.stderr is not None and sys.stderr.isatty()
 
 
-def terminal_can_ask(console: Console = err_console) -> bool:
-    """Whether someone can see a question on stderr and answer it on stdin."""
-    return sys.stdin is not None and sys.stdin.isatty() and console.is_terminal
+def fixed_answer(answer: Answer) -> Answerer:
+    return lambda questions: [answer] * len(questions)
 
 
-class ConfirmDesk:
-    """Questions from the workers, answered one at a time on the main thread."""
+def answerer_for(*, no_input: bool, lock: RunLock | None) -> Answerer:
+    """How this run answers its questions: from the flag, or from whoever is at the terminal.
 
-    def __init__(self, *, interactive: bool, read_line: Callable[[], str] | None = None, console: Console | None = None) -> None:
-        self.interactive = interactive
-        self._read_line = read_line or sys.stdin.readline
-        self._console = console or err_console
-        self._lock = threading.Lock()
-        self._waiting: queue.SimpleQueue[Waiting] = queue.SimpleQueue()
-        self._quit = False
+    `--yes` needs no answerer, because under it no rule asks.
+    """
+    if no_input:
+        return fixed_answer(Answer.NO_INPUT)
+    if not terminal_can_ask():
+        return fixed_answer(Answer.NO_TERMINAL)
+    return terminal_answerer(lock)
 
-    def ask(self, question: Question) -> Answer:
-        """Called by a worker. Blocks until the main thread answers, unless the answer is already known."""
-        if not self.interactive:
-            return Answer.NO_TERMINAL
-        with self._lock:
-            if self._quit:
-                return Answer.QUIT
-            waiting = Waiting(question)
-            self._waiting.put(waiting)
-        waiting.answered.wait()
-        return waiting.answer
 
-    def answer_waiting(self, progress: RunProgress) -> None:
-        """Called by the main thread. Answers every question queued so far."""
-        while True:
-            try:
-                waiting = self._waiting.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                if not self._quit:
-                    with progress.paused():
-                        waiting.answer = self.read_answer(waiting.question)
-                    if waiting.answer is Answer.QUIT:
-                        with self._lock:
-                            self._quit = True
-            finally:
-                # Set even when Ctrl-C lands mid-read, so the worker wakes to QUIT rather than
-                # holding the pool's shutdown open.
-                waiting.answered.set()
+def terminal_answerer(lock: RunLock | None, read_line: Callable[[], str] | None = None, console: Console | None = None) -> Answerer:
+    def answer(questions: list[Question]) -> list[Answer]:
+        with lock.released() if lock is not None else nullcontext():
+            return ask_each(questions, read_line or sys.stdin.readline, console or err_console)
 
-    def release(self) -> None:
-        """Called by the main thread as the run ends early. Every waiting and later question gets QUIT."""
-        with self._lock:
-            self._quit = True
-        while True:
-            try:
-                self._waiting.get_nowait().answered.set()
-            except queue.Empty:
-                return
+    return answer
 
-    def read_answer(self, question: Question) -> Answer:
-        while True:
-            self._console.print(Text(question.text()), end='')
-            line = self._read_line()
-            if not line:
-                # End of input: nobody is left to answer this or anything after it.
-                self._console.print()
-                return Answer.QUIT
-            reply = REPLIES.get(line.strip().lower())
-            if reply is not None:
-                return reply
-            self._console.print(Text('answer y, n or q', style='yellow'))
+
+def ask_each(questions: list[Question], read_line: Callable[[], str], console: Console) -> list[Answer]:
+    """Ask each question in turn. QUIT answers the rest unasked, and Ctrl-C declines them all."""
+    answers: list[Answer] = []
+    try:
+        for question in questions:
+            if answers and answers[-1] is Answer.QUIT:
+                answers.append(Answer.QUIT)
+            else:
+                answers.append(read_answer(question, read_line, console))
+    except KeyboardInterrupt:
+        # Nothing prompted has run yet, and the sweep is finished, so the run still reports what
+        # it measured and what it did unasked.
+        console.print()
+        return [Answer.INTERRUPTED] * len(questions)
+    return answers
+
+
+def read_answer(question: Question, read_line: Callable[[], str], console: Console) -> Answer:
+    while True:
+        console.print(Text(question.text()), end='')
+        try:
+            line = read_line()
+        except UnicodeDecodeError:
+            line = '?\n'
+        except OSError:
+            line = ''
+        if not line:
+            # End of input, or a stdin that cannot be read: nobody is left to answer.
+            console.print()
+            return Answer.QUIT
+        reply = REPLIES.get(line.strip().lower())
+        if reply is not None:
+            return reply
+        console.print(Text('answer y, n or q', style='yellow'))

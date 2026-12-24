@@ -1,43 +1,38 @@
-import threading
+from collections.abc import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 
 import pytest
 from rich.console import Console
 
+from syncer import confirm
 from syncer.confirm import Answer
-from syncer.confirm import ConfirmDesk
 from syncer.confirm import Question
+from syncer.confirm import answerer_for
+from syncer.confirm import ask_each
+from syncer.confirm import read_answer
+from syncer.confirm import terminal_answerer
 from syncer.policy import Action
-from syncer.progress import RunProgress
+from syncer.run_lock import RunLock
 
 QUESTION = Question(repo='~/code/app', branch='old-fix', action=Action.DELETE_LOCAL, detail='gone')
-NO_DISPLAY = RunProgress(0, enabled=False)
+QUIET = Console(file=StringIO())
 
 
-def desk_reading(*lines: str) -> tuple[ConfirmDesk, list[str]]:
-    """A desk that answers from `lines`, and the list of lines it actually read."""
+def reading(*lines: str | BaseException) -> tuple[list[str], Callable[[], str]]:
+    """A read_line that returns or raises each of `lines` in turn, and the list of lines it read."""
     pending = list(lines)
     read: list[str] = []
 
     def read_line() -> str:
         line = pending.pop(0) if pending else ''
+        if isinstance(line, BaseException):
+            raise line
         read.append(line)
         return line
 
-    return ConfirmDesk(interactive=True, read_line=read_line, console=Console(file=StringIO())), read
-
-
-def ask_in_threads(desk: ConfirmDesk, count: int) -> list[Answer]:
-    """Ask `count` questions from worker threads while this thread answers, as run_pool does."""
-    answers: list[Answer] = []
-    workers = [threading.Thread(target=lambda: answers.append(desk.ask(QUESTION))) for _ in range(count)]
-    for worker in workers:
-        worker.start()
-    while any(worker.is_alive() for worker in workers):
-        desk.answer_waiting(NO_DISPLAY)
-        for worker in workers:
-            worker.join(timeout=0.01)
-    return answers
+    return read, read_line
 
 
 @pytest.mark.parametrize(
@@ -50,34 +45,54 @@ def ask_in_threads(desk: ConfirmDesk, count: int) -> list[Answer]:
         (['q\n'], Answer.QUIT),
         ([], Answer.QUIT),
         (['maybe\n', 'y\n'], Answer.YES),
+        ([UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid start byte'), 'y\n'], Answer.YES),
+        ([OSError('stdin closed')], Answer.QUIT),
     ],
 )
 def test_a_reply_reads_as_its_answer(lines, answer):
-    """Enter alone is no, end of input is quit, and anything unrecognized is asked again."""
-    desk, _ = desk_reading(*lines)
-    assert desk.read_answer(QUESTION) is answer
+    """Enter alone is no, and end of input is quit. A reply that is not UTF-8 is asked again."""
+    _, read_line = reading(*lines)
+    assert read_answer(QUESTION, read_line, QUIET) is answer
 
 
 def test_quit_answers_every_later_question_without_reading():
-    desk, read = desk_reading('q\n', 'y\n')
-    assert ask_in_threads(desk, 2) == [Answer.QUIT, Answer.QUIT]
+    read, read_line = reading('q\n', 'y\n')
+    assert ask_each([QUESTION, QUESTION], read_line, QUIET) == [Answer.QUIT, Answer.QUIT]
     assert read == ['q\n']
 
 
-def test_with_no_terminal_nothing_is_read():
-    desk = ConfirmDesk(interactive=False, read_line=lambda: pytest.fail('read'))
-    assert desk.ask(QUESTION) is Answer.NO_TERMINAL
+def test_ctrl_c_at_a_question_declines_the_yes_already_given():
+    """Nothing prompted has run yet, so an interrupted run can still report without a surprise write."""
+    _, read_line = reading('y\n', KeyboardInterrupt())
+    assert ask_each([QUESTION, QUESTION], read_line, QUIET) == [Answer.INTERRUPTED, Answer.INTERRUPTED]
 
 
-def test_release_wakes_a_waiting_worker_with_quit():
-    """Ctrl-C ends the run while a worker waits, and shutdown cannot finish until it wakes."""
-    desk, read = desk_reading()
-    answers: list[Answer] = []
-    worker = threading.Thread(target=lambda: answers.append(desk.ask(QUESTION)))
-    worker.start()
-    while not desk._waiting.qsize():
-        worker.join(timeout=0.01)
-    desk.release()
-    worker.join(timeout=5)
-    assert answers == [Answer.QUIT]
-    assert read == []
+@pytest.mark.parametrize(('no_input', 'terminal', 'answer'), [(True, True, Answer.NO_INPUT), (False, False, Answer.NO_TERMINAL)])
+def test_no_input_and_a_missing_terminal_answer_without_asking(monkeypatch, no_input, terminal, answer):
+    monkeypatch.setattr(confirm, 'terminal_can_ask', lambda: terminal)
+    assert answerer_for(no_input=no_input, lock=None)([QUESTION, QUESTION]) == [answer, answer]
+
+
+def test_the_run_lock_is_released_while_a_question_is_open():
+    """Another syncer run must not wait on a person, so every read happens with the lock let go."""
+
+    class RecordingLock(RunLock):
+        def __init__(self) -> None:
+            self.held = True
+
+        @contextmanager
+        def released(self) -> Iterator[None]:
+            self.held = False
+            yield
+            self.held = True
+
+    lock = RecordingLock()
+    seen: list[bool] = []
+
+    def read_line() -> str:
+        seen.append(lock.held)
+        return 'n\n'
+
+    assert terminal_answerer(lock, read_line, QUIET)([QUESTION, QUESTION]) == [Answer.NO, Answer.NO]
+    assert seen == [False, False]
+    assert lock.held

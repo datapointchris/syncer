@@ -24,8 +24,6 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from types import TracebackType
 
@@ -94,21 +92,6 @@ class RunProgress:
         if self._live is not None:
             self._live.stop()
             self._live = None
-
-    @contextmanager
-    def paused(self) -> Iterator[None]:
-        """Take the display down while the main thread reads an answer, and put it back after.
-
-        A redraw between the question and the reply would paint over the question. A Ctrl-C while
-        it is down ends the run, so the display stays down.
-        """
-        live = self._live
-        if live is None:
-            yield
-            return
-        live.stop()
-        yield
-        live.start()
 
     def start(self, label: str) -> int:
         """Mark a repo as in flight and return the token that finishes it."""

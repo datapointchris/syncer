@@ -12,6 +12,7 @@ from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.config import resolve_policies
 from syncer.confirm import Answer
+from syncer.confirm import Question
 from syncer.diagnose import Cause
 from syncer.execute import MUTATING_ACTIONS
 from syncer.execute import Outcome
@@ -43,6 +44,7 @@ from syncer.report import render_report
 from syncer.report import report_branches
 from syncer.report import report_severity
 from syncer.report import row_severity
+from syncer.report import settle_questions
 from syncer.report import visible_reports
 from syncer.repos import ABORTED_RETURNCODE
 from syncer.repos import GitFailure
@@ -932,6 +934,18 @@ class TestAPromptRuleWritesOnlyOnAYes:
         commit(path, 'local.txt', 'local work')
         return make_repo(path)
 
+    @staticmethod
+    def settle(repo: Repo, answer) -> BranchRow:
+        policy = Policy(name='asks', rules={'*:ahead': 'prompt:push'})
+        rows = build_branch_rows(repo, policy, repo.working_tree(), apply=True)
+        settle_questions([RepoBranchReport(label='repo', path=str(repo.path), rows=rows)], answer)
+        [row] = rows
+        return row
+
+    @staticmethod
+    def pushed(spy: GitSpy) -> bool:
+        return any(call[0] == 'push' for call in spy.calls)
+
     @pytest.mark.parametrize(
         ('answer', 'pushed'),
         [(Answer.YES, True), (Answer.NO, False), (Answer.QUIT, False), (Answer.NO_TERMINAL, False)],
@@ -939,25 +953,48 @@ class TestAPromptRuleWritesOnlyOnAYes:
     def test_only_a_yes_reaches_git(self, tmp_path, answer, pushed):
         repo = self.ahead_clone(tmp_path)
         spy = GitSpy(repo)
-        asked: list[tuple[str, Action]] = []
+        asked: list[Question] = []
 
-        def ask(state: BranchState, action: Action) -> Answer:
-            asked.append((state.branch, action))
-            return answer
+        def answer_each(questions: list[Question]) -> list[Answer]:
+            # The sweep is over and nothing prompted has run.
+            assert not self.pushed(spy)
+            asked.extend(questions)
+            return [answer] * len(questions)
 
-        policy = Policy(name='asks', rules={'*:ahead': 'prompt:push'})
-        [row] = build_branch_rows(repo, policy, repo.working_tree(), apply=True, ask=ask)
-        assert asked == [('main', Action.PUSH)]
-        assert any(call[0] == 'push' for call in spy.calls) is pushed
+        row = self.settle(repo, answer_each)
+        assert [(question.branch, question.action) for question in asked] == [('main', Action.PUSH)]
+        assert self.pushed(spy) is pushed
         assert row.outcome is not None
         assert row.outcome.status == ('done' if pushed else 'skipped')
         assert row.outcome.answer is (None if pushed else answer)
+
+    def test_yes_runs_the_action_in_the_sweep_without_a_question(self, tmp_path):
+        repo = self.ahead_clone(tmp_path)
+        spy = GitSpy(repo)
+        policy = Policy(name='asks', rules={'*:ahead': 'prompt:push'})
+        [row] = build_branch_rows(repo, policy, repo.working_tree(), apply=True, yes=True)
+        assert row.pending is None
+        assert not row.asks_first
+        assert self.pushed(spy)
 
     def test_a_blocked_action_asks_nothing(self, tmp_path):
         """A dirty tree refuses the push whatever the answer, so a question would decide nothing."""
         repo = self.ahead_clone(tmp_path)
         (repo.path / 'README.md').write_text('edited\n')
-        policy = Policy(name='asks', rules={'*:ahead': 'prompt:push'})
-        [row] = build_branch_rows(repo, policy, repo.working_tree(), apply=True, ask=lambda state, action: pytest.fail('asked'))
+        row = self.settle(repo, lambda questions: pytest.fail('asked'))
         assert row.outcome is not None
         assert row.outcome.reason is Refusal.DIRTY_TREE
+
+    def test_a_commit_made_while_the_question_is_open_is_not_pushed(self, tmp_path):
+        """The yes covered the one commit the question counted, not one made after it."""
+        repo = self.ahead_clone(tmp_path)
+        spy = GitSpy(repo)
+
+        def commit_then_yes(questions: list[Question]) -> list[Answer]:
+            commit(repo.path, 'late.txt', 'made while the question was open')
+            return [Answer.YES] * len(questions)
+
+        row = self.settle(repo, commit_then_yes)
+        assert row.outcome is not None
+        assert row.outcome.reason is Refusal.MOVED_SINCE_ASKED
+        assert not self.pushed(spy)

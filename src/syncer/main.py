@@ -22,6 +22,7 @@ from syncer.config import load_tool_config
 from syncer.config import resolve_config
 from syncer.config import resolve_policies
 from syncer.config import resolve_registry
+from syncer.confirm import answerer_for
 from syncer.doctor import doctor_exit_code
 from syncer.doctor import render_doctor
 from syncer.doctor import run_doctor
@@ -138,20 +139,38 @@ ReadAsJson = Annotated[bool, typer.Option('--json', help='Output as JSON to stdo
 # would imply the default checked a subset of the registry — a false claim about the single thing
 # syncer exists to be trusted about.
 Verbose = Annotated[bool, typer.Option('--verbose', '-v', help='Show every repo, including the ones with nothing to report')]
+# Both verbs take both, so `check` previews any `apply`. `check` never asks, so `--no-input` changes nothing there.
+AssumeYes = Annotated[bool, typer.Option('--yes', '-y', help="Run every prompt: rule's action without asking")]
+NoInput = Annotated[bool, typer.Option('--no-input', help="Ask nothing, and skip every prompt: rule's action")]
 
 # Exit code for a run the user interrupted, matching the shell's convention for SIGINT.
 INTERRUPTED_EXIT_CODE = 130
 
 
-def run(*, apply: bool, per_branch: bool, policy: str | None, jobs: int, repos_file: Path | None, as_json: bool, verbose: bool) -> None:
+def run(
+    *,
+    apply: bool,
+    per_branch: bool,
+    policy: str | None,
+    jobs: int,
+    repos_file: Path | None,
+    as_json: bool,
+    verbose: bool,
+    yes: bool = False,
+    no_input: bool = False,
+) -> None:
     """Both verbs are the same run; only whether it writes and how it is grouped differ."""
+    if yes and no_input:
+        error('--yes runs every prompted action and --no-input skips them; pass one of them')
+        raise typer.Exit(2)
     tool_config = load_tool_config()
     # Checked before any repo is touched: an unknown --policy would otherwise reach every repo as
     # its own error and be recorded as a run with the whole registry in issues.
     if policy:
         require_known_policy(resolve_policies(tool_config), policy)
     try:
-        with hold_run_lock():
+        with hold_run_lock() as lock:
+            answer = answerer_for(no_input=no_input, lock=lock) if apply else None
             if per_branch:
                 reports = report_branches(
                     resolve_config(repos_file),
@@ -161,6 +180,8 @@ def run(*, apply: bool, per_branch: bool, policy: str | None, jobs: int, repos_f
                     jobs=jobs,
                     as_json=as_json,
                     verbose=verbose,
+                    yes=yes,
+                    answer=answer,
                 )
             else:
                 syncer_config, repos_path = resolve_registry(repos_file)
@@ -173,6 +194,8 @@ def run(*, apply: bool, per_branch: bool, policy: str | None, jobs: int, repos_f
                     jobs=jobs,
                     as_json=as_json,
                     verbose=verbose,
+                    yes=yes,
+                    answer=answer,
                 )
     except KeyboardInterrupt:
         # Nothing is rendered and no event is written. A run that covered some unknown fraction of
@@ -198,6 +221,8 @@ def check(
     repos_file: ReposFile = None,
     json_output: JsonOutput = False,
     verbose: Verbose = False,
+    yes: AssumeYes = False,
+    no_input: NoInput = False,
 ) -> None:
     """Report what each policy would do to every repo. Never writes.
 
@@ -206,9 +231,22 @@ def check(
     anything needing attention sits nearest the prompt. --per-branch swaps the repo-level view
     (which also clones missing repos under `apply`, and records run history) for a per-branch one.
 
+    It takes every flag [bold]apply[/bold] takes, so it previews any apply. [bold]check --yes[/bold]
+    shows each prompt: rule's action as work apply does unasked.
+
     Exits 1 if any repo reached an error state, so it can gate a script.
     """
-    run(apply=False, per_branch=per_branch, policy=policy, jobs=jobs, repos_file=repos_file, as_json=json_output, verbose=verbose)
+    run(
+        apply=False,
+        per_branch=per_branch,
+        policy=policy,
+        jobs=jobs,
+        repos_file=repos_file,
+        as_json=json_output,
+        verbose=verbose,
+        yes=yes,
+        no_input=no_input,
+    )
 
 
 @app.command(
@@ -218,6 +256,7 @@ def check(
         ('syncer apply -v', 'the same run, listing every repo and what was done to it'),
         ('syncer apply -j 4', 'the same run, four repos at a time, for a slow link or a busy host'),
         ('syncer apply --per-branch', 'act branch by branch, with no cloning or run history'),
+        ('syncer apply --yes', "run every prompt: rule's action without asking"),
     ),
 )
 def apply(
@@ -227,6 +266,8 @@ def apply(
     repos_file: ReposFile = None,
     json_output: JsonOutput = False,
     verbose: Verbose = False,
+    yes: AssumeYes = False,
+    no_input: NoInput = False,
 ) -> None:
     """Execute each policy's safe actions: pull, push, fast-forward, clone, prune.
 
@@ -234,11 +275,25 @@ def apply(
     cleanliness cannot be verified, refuse rather than force. `syncer check` is this command's
     dry run: same classification and the same decided actions, without the writes.
 
+    A rule written as [bold]prompt:<action>[/bold] asks y/N before its action. The questions come
+    once every repo is swept, and other syncer runs proceed while one is open. With no terminal to
+    ask on, the action is skipped.
+
     Only the repos with something to report are shown; [bold]-v[/bold] lists every one.
 
     Exits 1 if any repo reached an error state, so it can gate a script.
     """
-    run(apply=True, per_branch=per_branch, policy=policy, jobs=jobs, repos_file=repos_file, as_json=json_output, verbose=verbose)
+    run(
+        apply=True,
+        per_branch=per_branch,
+        policy=policy,
+        jobs=jobs,
+        repos_file=repos_file,
+        as_json=json_output,
+        verbose=verbose,
+        yes=yes,
+        no_input=no_input,
+    )
 
 
 @app.command(

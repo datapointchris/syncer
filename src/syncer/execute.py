@@ -87,6 +87,9 @@ class Refusal(StrEnum):
     DELETE_MERGE_TARGET = 'delete_merge_target'
     NOT_INTEGRATED = 'not_integrated'
     PROTECTED = 'protected'
+    # The settle step in report.py returns it, never a mutator: a yes describes the branch as the
+    # question showed it, and a commit made while the question was open would ride along unseen.
+    MOVED_SINCE_ASKED = 'moved_since_asked'
 
 
 # The single source of refusal wording. Fields come from refused's keyword arguments.
@@ -114,6 +117,7 @@ REFUSAL_TEXT: dict[Refusal, str] = {
     Refusal.DELETE_MERGE_TARGET: 'refusing to delete the merge target ({target})',
     Refusal.NOT_INTEGRATED: 'branch is not integrated into {target}',
     Refusal.PROTECTED: 'protected by {pattern!r}',
+    Refusal.MOVED_SINCE_ASKED: 'the branch moved after you were asked; nothing was changed',
 }
 
 # Stand-ins for the runtime values a refusal template interpolates, used when a reason is being
@@ -421,9 +425,9 @@ MUTATORS: dict[Action, Callable[[BranchState, Repo, Policy], Outcome]] = {
     Action.DELETE_LOCAL: delete_local,
 }
 
-# The actions syncer performs, as opposed to the ones that only surface something (skip, report,
-# prompt). Derived from MUTATORS rather than listed again, so the reporter's notion of "syncer
-# will handle this" cannot drift from the set of things that actually have a mutator.
+# The actions syncer performs, as opposed to skip and report, which only surface something.
+# Derived from MUTATORS rather than listed again, so the reporter's notion of "syncer will handle
+# this" cannot drift from the set of things that actually have a mutator.
 MUTATING_ACTIONS: frozenset[Action] = frozenset(MUTATORS)
 
 # The mutators that never read or write a working tree at all: both move a ref whose branch is
