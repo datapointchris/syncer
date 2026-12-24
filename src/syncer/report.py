@@ -30,8 +30,9 @@ import random
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import as_completed
+from concurrent.futures import wait
 from dataclasses import dataclass
 from dataclasses import field
 from enum import IntEnum
@@ -53,6 +54,10 @@ from syncer.config import ToolConfig
 from syncer.config import repo_for
 from syncer.config import resolve_policies
 from syncer.config import resolve_policy_name
+from syncer.confirm import Answer
+from syncer.confirm import ConfirmDesk
+from syncer.confirm import Question
+from syncer.confirm import terminal_can_ask
 from syncer.diagnose import Cause
 from syncer.diagnose import FailureGroup
 from syncer.diagnose import group_failures
@@ -61,6 +66,7 @@ from syncer.execute import MUTATING_ACTIONS
 from syncer.execute import Outcome
 from syncer.execute import Refusal
 from syncer.execute import blocking_refusal
+from syncer.execute import declined
 from syncer.execute import describe_block
 from syncer.execute import execute
 from syncer.output import ICON_DOT
@@ -81,6 +87,7 @@ from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
+from syncer.policy import asks_first
 from syncer.policy import decide
 from syncer.policy import is_watched_remote
 from syncer.progress import RunProgress
@@ -102,6 +109,8 @@ DEFAULT_JOBS = 16
 # Upper bound on the random pre-fetch delay each worker sleeps, to desynchronize the initial
 # burst of concurrent fetches. Bounded per task, so it adds at most one window of latency.
 DEFAULT_JITTER_SECONDS = 0.3
+# How long the main thread waits on completions before checking for a question, while one can be asked.
+ASK_POLL_SECONDS = 0.1
 
 
 class Severity(IntEnum):
@@ -218,6 +227,8 @@ class BranchRow:
     # What the reader can run themselves, for a row syncer has decided not to clear. Empty
     # wherever `apply` would handle it: a command printed beside queued work invites a race.
     remedy: Remedy = field(default_factory=Remedy)
+    # Whether the deciding rule is a `prompt:` one, so `apply` runs the action only on a yes.
+    asks_first: bool = False
 
 
 @dataclass
@@ -297,6 +308,9 @@ def row_severity(row: BranchRow) -> Severity:
             return Severity.ERROR
         if row.outcome.status == 'done':
             return Severity.OPERATION
+        # The reader declined the action or was never asked, so the branch is still theirs.
+        if row.outcome.answer is not None:
+            return max(state_severity(row.state), Severity.WARNING)
     if row.state.primary in ERROR_STATES:
         return Severity.ERROR
     # Before the action band, and regardless of the branch state: a dirty tree is the one thing
@@ -307,8 +321,9 @@ def row_severity(row: BranchRow) -> Severity:
         return Severity.WARNING
     # An action syncer will actually perform, with nothing standing in its way: `apply` clears
     # this without you. It sorts above synced so you can see it, and below the rows needing hands.
+    # A `prompt:` rule's action waits on your yes, so it is a row needing hands.
     if row.action in MUTATING_ACTIONS and not row.blocked:
-        return Severity.OPERATION
+        return max(state_severity(row.state), Severity.WARNING) if row.asks_first else Severity.OPERATION
     return state_severity(row.state)
 
 
@@ -319,18 +334,22 @@ def row_style(row: BranchRow) -> tuple[str, str]:
     return SEVERITY_ICON.get(severity, icon) if icon == ICON_OK else icon, SEVERITY_COLOR[severity]
 
 
-def branch_prefix(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
-    """The colored state part of a line (icon, branch, flags, detail), without the action arrow."""
-    state = row.state
-    icon, color = row_style(row)
-
-    # For ahead/behind/diverged the commit counts carry the meaning; elsewhere use a label.
+def state_detail(state: BranchState) -> str:
+    """For ahead/behind/diverged the commit counts carry the meaning; elsewhere a label does."""
     counts = []
     if state.ahead:
         counts.append(f'{state.ahead} ahead')
     if state.behind:
         counts.append(f'{state.behind} behind')
-    detail_parts = counts or [STATE_LABEL.get(state.primary, state.primary.value)]
+    return ', '.join(counts) or STATE_LABEL.get(state.primary, state.primary.value)
+
+
+def branch_prefix(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
+    """The colored state part of a line (icon, branch, flags, detail), without the action arrow."""
+    state = row.state
+    icon, color = row_style(row)
+
+    detail_parts = [state_detail(state)]
     # Named with its count rather than the bare word 'dirty': the count is the difference between
     # a stray generated file and a day's work, and it is already read for the event snapshot.
     if state.dirty:
@@ -354,13 +373,14 @@ def branch_prefix(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str
 def branch_line(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
     """A report-only row. The arrow appears only when syncer will actually do something.
 
-    `skip`, `report` and `prompt` all mean "syncer changes nothing here", which the line already
-    conveys by existing — printing `→ skip` after every clean repo spent a column on the least
-    informative word in the vocabulary and made the arrow meaningless where it mattered.
+    `skip` and `report` both mean "syncer changes nothing here", which the line already conveys by
+    existing — printing `→ skip` after every clean repo spent a column on the least informative
+    word in the vocabulary and made the arrow meaningless where it mattered.
     """
     line = branch_prefix(row, uncommitted, stashes)
     if row.action in MUTATING_ACTIONS:
-        line = f'{line} [blue]→ {row.action.value}[/blue]'
+        asks = ' (asks first)' if row.asks_first else ''
+        line = f'{line} [blue]→ {row.action.value}{asks}[/blue]'
     if not row.blocked:
         return line
     return f'{line} [yellow](would refuse: {row.blocked_message or row.blocked.value})[/yellow]'
@@ -386,17 +406,17 @@ def outcome_suffix(outcome: Outcome) -> str:
 def apply_line(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
     """An executed row, under the same rule `branch_line` follows: say nothing when nothing happened.
 
-    A non-mutating action can only produce `skipped` or `reported` — SKIP/REPORT/PROMPT are all in
-    PROTECTED_ALLOWED, so none of them can be refused, and `blocked` is None for all three. So
+    A non-mutating action can only produce `skipped` or `reported` — SKIP and REPORT are both in
+    PROTECTED_ALLOWED, so neither can be refused, and `blocked` is None for both. So
     `→ skip: skipped` after every clean repo was the same empty column the report path already
     dropped, restated as an outcome: 79 of 80 rows on a synced run, which is what cost the arrow
     its meaning on the row that had one.
 
-    A message is the sole exception, because only an executed run can know it — that is what apply
-    legitimately adds over check, so it is kept even for an action that changed nothing.
+    A `prompt:` rule's declined outcome keeps the action it named, so it draws its arrow with the
+    answer: `→ push: skipped (you answered no)`.
     """
     outcome = row.outcome
-    if outcome is None or (outcome.action not in MUTATING_ACTIONS and not outcome.message):
+    if outcome is None or outcome.action not in MUTATING_ACTIONS:
         return branch_line(row, uncommitted, stashes)
     return f'{branch_prefix(row, uncommitted, stashes)} {outcome_suffix(outcome)}'
 
@@ -438,15 +458,33 @@ def watched_remote_branches(repo: Repo, policy: Policy) -> list[tuple[str, str]]
     return [(branch, repo.branch_age(f'origin/{branch}')) for branch in repo.remote_only_branches() if is_watched_remote(branch, policy)]
 
 
-def build_branch_rows(repo: Repo, policy: Policy, tree: WorkingTree, apply: bool, *, fetched: bool = False) -> list[BranchRow]:
-    """Classify → decide → (execute if apply) for every in-scope branch. Shared by both surfaces."""
+def build_branch_rows(
+    repo: Repo,
+    policy: Policy,
+    tree: WorkingTree,
+    apply: bool,
+    *,
+    fetched: bool = False,
+    ask: Callable[[BranchState, Action], Answer] | None = None,
+) -> list[BranchRow]:
+    """Classify → decide → (execute if apply) for every in-scope branch. Shared by both surfaces.
+
+    A `prompt:` rule's action runs only when `ask` answers yes. Without `ask` nobody can answer,
+    so it does not run. A blocked action asks nothing: execute() refuses it as it would unasked.
+    """
     rows = []
     for state in classify_repo(repo, policy, tree, fetched=fetched):
         action = decide(state, policy)
-        outcome = execute(action, state, repo, policy) if apply else None
+        asks = asks_first(state, policy)
         # The whole tree's dirtiness, matching what the execute-time guards consult. state.dirty is
         # scoped to the current branch, so it would under-report the refusal.
         blocked = blocking_refusal(action, state, policy, tree.dirty)
+        outcome = None
+        if apply:
+            answer = Answer.YES
+            if asks and blocked is None:
+                answer = ask(state, action) if ask is not None else Answer.NO_TERMINAL
+            outcome = execute(action, state, repo, policy) if answer is Answer.YES else declined(state, action, answer)
         rows.append(
             BranchRow(
                 state=state,
@@ -455,6 +493,7 @@ def build_branch_rows(repo: Repo, policy: Policy, tree: WorkingTree, apply: bool
                 blocked=blocked,
                 blocked_message=describe_block(blocked, action, state, policy) if blocked else '',
                 remedy=remedy_for(state, action, str(repo.path), blocked, outcome.reason if outcome else None),
+                asks_first=asks,
             )
         )
     return rows
@@ -545,8 +584,11 @@ def build_repo_report(
     search_paths: list[Path],
     claimed_paths: set[Path],
     breaker: HostBreaker,
+    desk: ConfirmDesk | None = None,
 ) -> RepoBranchReport | None:
     """Do all git work for one repo (runs in a worker thread). Never touches the console.
+
+    A `prompt:` rule's question goes to `desk`, which the main thread answers.
 
     include_lifecycle=False (branches view) returns None for anything that isn't a cloned git
     repo with a remote. include_lifecycle=True (full sync) surfaces those as lifecycle reports
@@ -638,8 +680,14 @@ def build_repo_report(
         return failed_report(repo, label, repo_config, 'fetch failed — sync state not verified against origin', policy_name)
     breaker.record_success(repo.contacted_url)
     tree = repo.working_tree()
+
+    def ask(state: BranchState, action: Action) -> Answer:
+        if desk is None:
+            return Answer.NO_TERMINAL
+        return desk.ask(Question(repo=label, branch=state.branch, action=action, detail=state_detail(state)))
+
     try:
-        rows = build_branch_rows(repo, policy, tree, apply, fetched=True)
+        rows = build_branch_rows(repo, policy, tree, apply, fetched=True, ask=ask)
     except ClassifyError as exc:
         return failed_report(repo, label, repo_config, f'could not classify {exc.branch}', policy_name, tree)
     if any(row.outcome and row.outcome.status in ('done', 'failed') for row in rows):
@@ -676,6 +724,7 @@ def gather_reports(
     repos = config.unretired_repos()
     if not repos:
         return []
+    desk = ConfirmDesk(interactive=terminal_can_ask()) if apply else None
     worker = partial(
         build_repo_report,
         config=config,
@@ -688,8 +737,9 @@ def gather_reports(
         search_paths=[Path(p).expanduser() for p in config.search_paths],
         claimed_paths=config.registered_paths(),
         breaker=HostBreaker(),
+        desk=desk,
     )
-    return run_pool(repos, worker, jobs, show_progress)
+    return run_pool(repos, worker, jobs, show_progress, desk)
 
 
 def run_pool(
@@ -697,6 +747,7 @@ def run_pool(
     worker: Callable[[RepoConfig], RepoBranchReport | None],
     jobs: int,
     show_progress: bool,
+    desk: ConfirmDesk | None = None,
 ) -> list[RepoBranchReport]:
     """Run `worker` over every repo on a bounded pool, and return the reports sorted by
     (severity ascending, path) — synced first, errors last, path-sorted within each group.
@@ -708,9 +759,13 @@ def run_pool(
     A KeyboardInterrupt ends the run rather than the current call. Nothing is rendered and no run
     event is written: a partial sweep recorded as a run is a fact about a machine that was never
     measured, and `stats` would read it back as one.
+
+    The workers' questions are answered here, between completions, because only this thread can
+    take a Ctrl-C while a question waits.
     """
     reset_abort()
     reports: list[RepoBranchReport] = []
+    poll = ASK_POLL_SECONDS if desk is not None and desk.interactive else None
     with RunProgress(len(repo_configs), enabled=show_progress) as progress:
 
         def run_one(repo_config: RepoConfig) -> RepoBranchReport | None:
@@ -729,15 +784,23 @@ def run_pool(
 
         pool = ThreadPoolExecutor(max_workers=max(1, min(jobs, len(repo_configs))))
         futures = [pool.submit(run_one, repo_config) for repo_config in repo_configs]
+        pending = set(futures)
         try:
-            for future in as_completed(futures):
-                report = future.result()
-                if report is not None:
-                    reports.append(report)
+            while pending:
+                done, pending = wait(pending, timeout=poll, return_when=FIRST_COMPLETED)
+                if desk is not None:
+                    desk.answer_waiting(progress)
+                for future in done:
+                    report = future.result()
+                    if report is not None:
+                        reports.append(report)
         except KeyboardInterrupt:
             # Both halves matter: cancel() empties the queue, and the abort ends the git calls
             # already running. Without the second, shutdown waits out every in-flight fetch and a
-            # Ctrl-C looks ignored for the length of git_timeout_seconds.
+            # Ctrl-C looks ignored for the length of git_timeout_seconds. A worker waiting on a
+            # question would hold shutdown open for good, so the desk answers it first.
+            if desk is not None:
+                desk.release()
             abort_running_commands()
             for future in futures:
                 future.cancel()
@@ -815,11 +878,13 @@ def branch_json(report: RepoBranchReport) -> dict:
                 'dirty': row.state.dirty,
                 'worktree': row.state.worktree,
                 'action': row.action.value,
+                'asks_first': row.asks_first,
                 'blocked': row.blocked_message or None,
                 'blocked_reason': row.blocked.value if row.blocked else None,
                 'remedy': {'commands': list(row.remedy.commands), 'notes': list(row.remedy.notes)} if row.remedy else None,
                 'outcome': row.outcome.status if row.outcome else None,
                 'outcome_message': row.outcome.message or None if row.outcome else None,
+                'outcome_answer': row.outcome.answer.value if row.outcome and row.outcome.answer else None,
             }
             for row in report.rows
         ],

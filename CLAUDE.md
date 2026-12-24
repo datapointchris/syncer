@@ -14,10 +14,11 @@ The decision logic is a pure function, so it is exhaustively testable without to
 | Execute | `execute.py` | impure (git writes) | The only place that changes a branch or a working tree in a clone the registry lists, or pushes from one. Enforces the hard invariants (below) and refuses rather than forces. |
 | Report | `report.py` | impure (concurrency + render) | Runs classify→decide→(execute) per repo on a thread pool, sorts by attention, renders. Under `apply` it also starts the clone of a missing repo. |
 
-Three modules sit beside the pipeline. None can change what an action does, and `decide()`
+Four modules sit beside the pipeline. None can change what an action does, and `decide()`
 consults none of them: `breaker.py` (**pure**) answers whether a host is still worth asking,
 `progress.py` draws the live display, and `remedy.py` (**pure**) turns a row syncer will not
-clear into the command that clears it.
+clear into the command that clears it. `confirm.py` asks a `prompt:` rule's question, and its
+answer decides only whether `execute()` is called.
 
 ## A failed git call is never a state
 
@@ -85,15 +86,16 @@ Two notions of "needs attention" in one report means neither gets trusted.
   `apply` clears it without you. `behind → fast_forward` is queued work, not damage.
 - **A dirty tree outranks the action band**, whatever the branch state. syncer never resolves
   one, and it refuses every mutator that touches the tree.
+- **A `prompt:` rule's action is yours until you answer.** In `check` it sorts at WARNING or
+  above and draws `(asks first)`. After `apply`, a yes ends `done`, and any other answer ends
+  `skipped` at WARNING or above.
 - **`row_severity` is checked before the state's own severity**, so `MUTATING_ACTIONS` (derived
   from `MUTATORS`, never listed twice) defines "syncer will handle this".
 - **Icon from the state, color from the severity.** Only the benign tick can understate a
   severity, so it is the only icon `SEVERITY_ICON` substitutes.
-- **The action arrow renders only for a mutating action, with one exception under `apply`.**
-  `skip`, `report` and `prompt` all mean "syncer changes nothing". `apply_line` defers to
-  `branch_line` when the action does not mutate and its outcome has no `message`. A `message` is
-  drawn with an arrow, since only an executed run can know one. A `prompt` outcome always carries
-  one, so `apply` draws an arrow for it.
+- **The action arrow renders only for a mutating action.** `skip` and `report` both mean
+  "syncer changes nothing", so `apply_line` defers to `branch_line` for them. A declined
+  `prompt:` outcome keeps the action its rule named, so it draws `→ push: skipped (you answered no)`.
 
 The summary line splits the same way (`N to sync` in cyan vs `N need you` in yellow).
 `RepoStatus.pending` exists because a `check` run recording `pulled` would write a mutation that
@@ -411,8 +413,8 @@ return rows.
 
 ## Concurrency
 
-Repos run on a `ThreadPoolExecutor` (`-j`, default `DEFAULT_JOBS`). Results are collected with
-`as_completed` only so the progress display can count them. The final sort is total on path, so
+Repos run on a `ThreadPoolExecutor` (`-j`, default `DEFAULT_JOBS`). Results are collected as
+each one completes only so the progress display can count them. The final sort is total on path, so
 order never depends on a race. Streaming results as they arrive was rejected because it loses the
 sort. Output is sorted by attention ascending (`synced → operation → warning → error`), so the
 repos needing action land nearest the prompt.
@@ -438,6 +440,25 @@ process and short-circuits later ones. Canceling the queue alone leaves `shutdow
 measurement. Exit code 130. An aborted call *is* recorded as a `GitFailure`, because branches
 below an unfetched remote would be measured against stale refs. Its stderr matches no
 `diagnose` pattern.
+
+### Questions are asked in workers and answered on the main thread
+
+A `prompt:` rule's question is asked in a worker, after classify, and only where no static gate
+blocks the action. `ConfirmDesk` (`confirm.py`) queues it, and `run_pool` answers the queue
+between completions, polling every `ASK_POLL_SECONDS` while a terminal can answer. The progress
+display is down while the main thread reads one line.
+
+- **The main thread reads, because Python delivers signals only there.** Ctrl-C never reaches
+  a worker that waits on stdin. `shutdown(wait=True)` would then wait on that worker for good.
+  On Ctrl-C, `desk.release()` answers QUIT to every waiting worker before the abort.
+- **`execute()` runs only on a yes**, with the action the rule named. The answer can arrive
+  minutes after classify, so the mutator's live re-checks still decide.
+- **With no terminal on stdin and stderr, nothing is asked.** Every answer is `NO_TERMINAL`, so
+  a timer's `apply` skips the prompted actions rather than hanging.
+- **`q` sticks for the run.** Every later question gets QUIT without being shown, and the run
+  still finishes, renders and writes its event.
+- **The answer is keyed.** `Outcome.answer` carries an `Answer`, and `ANSWER_TEXT` words it, as
+  `Refusal` and `REFUSAL_TEXT` do.
 
 ### Nothing may open a window, and a dead host is asked once
 

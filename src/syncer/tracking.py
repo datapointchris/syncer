@@ -103,6 +103,10 @@ class BranchSnapshot(BaseModel):
     # git's stderr for a failed outcome, so history records why a push failed as well as that it
     # did. By the time anyone looks, the run is long gone.
     outcome_message: str | None = None
+    # Whether a `prompt:` rule decided the action, and what its question got when that kept the
+    # action from running. A `str`, not `Answer`, for the reason RepoSnapshot.status is one.
+    asks_first: bool = False
+    outcome_answer: str | None = None
 
 
 class RepoSnapshot(BaseModel):

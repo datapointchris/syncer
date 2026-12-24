@@ -109,6 +109,8 @@ def snapshot(report: RepoBranchReport) -> RepoSnapshot:
             action=row.action.value,
             outcome=row.outcome.status if row.outcome is not None else None,
             outcome_message=row.outcome.message or None if row.outcome is not None else None,
+            asks_first=row.asks_first,
+            outcome_answer=row.outcome.answer.value if row.outcome is not None and row.outcome.answer else None,
         )
         for row in report.rows
     ]

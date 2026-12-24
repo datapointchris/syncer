@@ -11,9 +11,11 @@ from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.config import resolve_policies
+from syncer.confirm import Answer
 from syncer.diagnose import Cause
 from syncer.execute import MUTATING_ACTIONS
 from syncer.execute import Outcome
+from syncer.execute import Refusal
 from syncer.execute import describe_block
 from syncer.execute import protection_refusal
 from syncer.policy import Action
@@ -44,10 +46,14 @@ from syncer.report import row_severity
 from syncer.report import visible_reports
 from syncer.repos import ABORTED_RETURNCODE
 from syncer.repos import GitFailure
+from syncer.repos import Repo
 from syncer.repos import abort_running_commands
 from syncer.repos import reset_abort
 from syncer.repos import run_command
 from tests.cloned_repos import make_cloned_repo
+from tests.test_execute import GitSpy
+from tests.test_execute import commit
+from tests.test_execute import make_repo
 
 
 class RecordingBreaker(HostBreaker):
@@ -423,7 +429,7 @@ class TestApplyRowsFollowTheSameArrowRule:
         assert apply_line(row) == branch_line(row)
 
     def test_every_non_mutating_action_suppresses_the_outcome(self):
-        """SKIP/REPORT/PROMPT are all in PROTECTED_ALLOWED and dirty_refusal ignores them, so a
+        """SKIP and REPORT are both in PROTECTED_ALLOWED and dirty_refusal ignores them, so a
         non-mutating action can only ever reach `skipped`/`reported` — there is no status it could
         carry that the row does not already say."""
         for action in set(Action) - MUTATING_ACTIONS:
@@ -440,12 +446,6 @@ class TestApplyRowsFollowTheSameArrowRule:
         line = apply_line(row)
         assert '→ push: refused' in line
         assert 'dirty tree' in line
-
-    def test_a_message_survives_on_a_non_mutating_action(self):
-        """Only an executed run learns one — it is the thing apply legitimately adds over check,
-        so suppressing the noise must not take it. `prompt` degrades to a report and says so."""
-        row = self._row(Action.PROMPT, 'reported', message='interactive prompt not implemented (v1)')
-        assert 'interactive prompt not implemented (v1)' in apply_line(row)
 
 
 class TestRemedyRendering:
@@ -921,3 +921,43 @@ class TestSkippedReposAreNeverASilentFact:
         err = capsys.readouterr().err
         assert '→' in err
         assert 'non-interactively' in err
+
+
+class TestAPromptRuleWritesOnlyOnAYes:
+    """A `prompt:` rule asks once per branch, and its action reaches git only after a yes."""
+
+    @staticmethod
+    def ahead_clone(tmp_path: Path) -> Repo:
+        path = make_cloned_repo(tmp_path, 'repo')
+        commit(path, 'local.txt', 'local work')
+        return make_repo(path)
+
+    @pytest.mark.parametrize(
+        ('answer', 'pushed'),
+        [(Answer.YES, True), (Answer.NO, False), (Answer.QUIT, False), (Answer.NO_TERMINAL, False)],
+    )
+    def test_only_a_yes_reaches_git(self, tmp_path, answer, pushed):
+        repo = self.ahead_clone(tmp_path)
+        spy = GitSpy(repo)
+        asked: list[tuple[str, Action]] = []
+
+        def ask(state: BranchState, action: Action) -> Answer:
+            asked.append((state.branch, action))
+            return answer
+
+        policy = Policy(name='asks', rules={'*:ahead': 'prompt:push'})
+        [row] = build_branch_rows(repo, policy, repo.working_tree(), apply=True, ask=ask)
+        assert asked == [('main', Action.PUSH)]
+        assert any(call[0] == 'push' for call in spy.calls) is pushed
+        assert row.outcome is not None
+        assert row.outcome.status == ('done' if pushed else 'skipped')
+        assert row.outcome.answer is (None if pushed else answer)
+
+    def test_a_blocked_action_asks_nothing(self, tmp_path):
+        """A dirty tree refuses the push whatever the answer, so a question would decide nothing."""
+        repo = self.ahead_clone(tmp_path)
+        (repo.path / 'README.md').write_text('edited\n')
+        policy = Policy(name='asks', rules={'*:ahead': 'prompt:push'})
+        [row] = build_branch_rows(repo, policy, repo.working_tree(), apply=True, ask=lambda state, action: pytest.fail('asked'))
+        assert row.outcome is not None
+        assert row.outcome.reason is Refusal.DIRTY_TREE

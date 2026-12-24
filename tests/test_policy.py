@@ -9,6 +9,7 @@ from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
+from syncer.policy import asks_first
 from syncer.policy import decide
 from syncer.policy import matching_protection
 
@@ -215,6 +216,29 @@ class TestPolicyValidation:
         with pytest.raises(ValueError):
             Policy.model_validate({'name': 'p', 'fallback': 'nuke'})
 
+    @pytest.mark.parametrize(
+        ('value', 'match'),
+        [('prompt', 'name the action to confirm'), ('prompt:report', 'nothing to confirm'), ('prompt:nuke', 'unknown action')],
+    )
+    def test_a_prompt_rule_must_name_an_action_that_changes_something(self, value, match):
+        with pytest.raises(ValueError, match=match):
+            Policy(name='p', rules={'*:gone': value})
+
+
+class TestAsksFirst:
+    """A `prompt:` rule decides the action it names, and only that rule asks."""
+
+    POLICY = Policy(name='p', rules={'*:gone': 'prompt:delete_local', '*:behind': 'fast_forward'})
+
+    def test_the_prefixed_rule_decides_its_action_and_asks(self):
+        state = BranchState(branch='old', primary=PrimaryState.GONE)
+        assert decide(state, self.POLICY) is Action.DELETE_LOCAL
+        assert asks_first(state, self.POLICY)
+
+    @pytest.mark.parametrize('primary', [PrimaryState.BEHIND, PrimaryState.AHEAD])
+    def test_a_plain_rule_and_the_fallback_ask_nothing(self, primary):
+        assert not asks_first(BranchState(branch='feature', primary=primary), self.POLICY)
+
 
 class TestProtectedBranches:
     """`protected` is machine-local, like every other policy setting: it lives on a Policy, and
@@ -242,7 +266,6 @@ class TestProtectedBranches:
         assert set(PROTECTED_ALLOWED) == {
             Action.SKIP,
             Action.REPORT,
-            Action.PROMPT,
             Action.FAST_FORWARD,
             Action.PULL_FF,
             Action.FF_WORKTREE,

@@ -39,6 +39,8 @@ from typing import NamedTuple
 
 from pydantic import BaseModel
 
+from syncer.confirm import ANSWER_TEXT
+from syncer.confirm import Answer
 from syncer.policy import PROTECTED_ALLOWED
 from syncer.policy import Action
 from syncer.policy import BranchState
@@ -144,8 +146,8 @@ def describe_refusal(reason: Refusal) -> str:
 class Outcome(BaseModel):
     """Result of executing an action against a branch.
 
-    - skipped:  action was `skip` (silent no-op)
-    - reported: action was `report`/`prompt` (surfaced, no mutation)
+    - skipped:  action was `skip` (silent no-op), or a `prompt:` rule's question got no yes
+    - reported: action was `report` (surfaced, no mutation)
     - done:     mutation succeeded
     - refused:  a precondition failed at execute time — safe, no mutation attempted
     - failed:   a mutation was attempted and git rejected it (e.g. non-fast-forward push)
@@ -158,6 +160,13 @@ class Outcome(BaseModel):
     # The refusal's stable key. Anything that needs to *identify* a refusal reads this; message
     # is for display only, and nothing joins on its text.
     reason: Refusal | None = None
+    # What a `prompt:` rule's question got, when that question kept the action from running.
+    answer: Answer | None = None
+
+
+def declined(state: BranchState, action: Action, answer: Answer) -> Outcome:
+    """The action a `prompt:` rule named, not run because its question got no yes."""
+    return Outcome(branch=state.branch, action=action, status='skipped', answer=answer, message=ANSWER_TEXT[answer])
 
 
 def refused(state: BranchState, action: Action, reason: Refusal, **fields: object) -> Outcome:
@@ -483,14 +492,6 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
         applies_to=frozenset(PrimaryState),
         directions=NEITHER,
     ),
-    Action.PROMPT: ActionDoc(
-        summary='ask before acting (not implemented; reports)',
-        runs=None,
-        refuses=(),
-        never=None,
-        applies_to=frozenset(PrimaryState),
-        directions=NEITHER,
-    ),
     Action.FAST_FORWARD: ActionDoc(
         summary='advance a branch to its upstream, wherever it is checked out',
         runs='git merge --ff-only <upstream>  (here, or in the worktree)  ·  git update-ref (checked out nowhere)',
@@ -730,7 +731,4 @@ def execute(action: Action, state: BranchState, repo: Repo, policy: Policy) -> O
         return Outcome(branch=state.branch, action=action, status='skipped')
     if action == Action.REPORT:
         return Outcome(branch=state.branch, action=action, status='reported')
-    if action == Action.PROMPT:
-        # Interactive traverse is deferred to a later slice; degrade to a report.
-        return Outcome(branch=state.branch, action=action, status='reported', message='interactive prompt not implemented (v1)')
     return MUTATORS[action](state, repo, policy)
