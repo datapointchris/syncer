@@ -252,6 +252,13 @@ def refusal_remedy(reason: Refusal, state: BranchState, action: Action, repo_pat
                 'Run the command yourself, or narrow the pattern: syncer config edit config',
             ),
         )
+    if reason is Refusal.MOVED_SINCE_ASKED:
+        return Remedy(
+            notes=(
+                f'{state.branch} or what it tracks moved while the question was open, so your answer covered other commits.',
+                'Run apply again to be asked about it as it stands.',
+            ),
+        )
     if reason in (Refusal.UPSTREAM_REWROTE, Refusal.NO_FORK_POINT):
         # No merge: it would publish again whatever origin removed. The log is every candidate.
         why = (

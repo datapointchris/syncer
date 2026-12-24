@@ -166,10 +166,31 @@ watch_remote = ["develop", "dev", "uat", "prod"]
 "release/*:ahead" = "report"
 "*:behind"        = "fast_forward"
 "*:diverged"      = "report"
+"*:gone"          = "prompt:delete_local"   # asks y/N under apply
 
 [repo_overrides]
 "some-shared-repo" = "observe"   # per-repo, per-machine
 ```
+
+### Asking before an action
+
+When a rule's action carries the `prompt:` prefix, `syncer apply` asks before running it on each branch. Rules without the prefix still run unasked. So one policy can fast-forward on its own and still confirm every delete:
+
+```text
+~/code/app  delete_local old-fix — gone (remote deleted)? (y, N, q)
+```
+
+The questions come once every repo has been swept, in path order. Nothing prompted runs until you have answered them all. Other syncer runs, such as a `check` in another terminal or a timer's `fetch`, go ahead while a question is open.
+
+- `y` runs the action. `n`, or Enter alone, leaves that branch alone.
+- `q` declines this question and every later one in the run. The run still finishes everything that asks nothing.
+- Ctrl-C at a question declines every question, including the ones you answered `y`. The run still reports what it did.
+- syncer asks nothing when the action would be refused anyway, as on a dirty tree or a protected branch.
+- When the branch moves while its question is open, a `y` is refused with `the branch moved after you were asked`. Run `apply` again to be asked about it as it stands.
+
+`--yes` runs every prompted action without asking, and `--no-input` skips them all without asking. `check` takes both, so `check --yes` previews `apply --yes`.
+
+The question needs a terminal on both stdin and stderr. Without one, as under a timer, nothing is asked and every prompted action is skipped with `no terminal to ask on`. The built-in policies carry no `prompt:` rule, so a default `apply` never asks. `check` marks each such row `(asks first)` and counts it as needing you.
 
 ### Protected branches
 

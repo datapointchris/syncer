@@ -15,6 +15,7 @@ from pathlib import Path
 
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
+from syncer.confirm import Answerer
 from syncer.execute import ACTION_DOCS
 from syncer.execute import Direction
 from syncer.output import ICON_WARN
@@ -109,6 +110,8 @@ def snapshot(report: RepoBranchReport) -> RepoSnapshot:
             action=row.action.value,
             outcome=row.outcome.status if row.outcome is not None else None,
             outcome_message=row.outcome.message or None if row.outcome is not None else None,
+            asks_first=row.asks_first,
+            outcome_answer=row.outcome.answer.value if row.outcome is not None and row.outcome.answer else None,
         )
         for row in report.rows
     ]
@@ -166,10 +169,14 @@ def run_sync(
     jitter: float = DEFAULT_JITTER_SECONDS,
     as_json: bool = False,
     verbose: bool = False,
+    yes: bool = False,
+    answer: Answerer | None = None,
 ) -> list[RepoBranchReport]:
     """Run the full sync and render it. Returns the reports so the caller can set an exit code."""
     start = time.monotonic()
-    reports = gather_reports(config, tool_config, cli_policy, apply, jobs, jitter, include_lifecycle=True, show_progress=not as_json)
+    reports = gather_reports(
+        config, tool_config, cli_policy, apply, jobs, jitter, include_lifecycle=True, show_progress=not as_json, yes=yes, answer=answer
+    )
     snapshots = [snapshot(report) for report in reports]
     summary = run_summary(snapshots)
 

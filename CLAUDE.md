@@ -14,10 +14,11 @@ The decision logic is a pure function, so it is exhaustively testable without to
 | Execute | `execute.py` | impure (git writes) | The only place that changes a branch or a working tree in a clone the registry lists, or pushes from one. Enforces the hard invariants (below) and refuses rather than forces. |
 | Report | `report.py` | impure (concurrency + render) | Runs classify→decide→(execute) per repo on a thread pool, sorts by attention, renders. Under `apply` it also starts the clone of a missing repo. |
 
-Three modules sit beside the pipeline. None can change what an action does, and `decide()`
+Four modules sit beside the pipeline. None can change what an action does, and `decide()`
 consults none of them: `breaker.py` (**pure**) answers whether a host is still worth asking,
 `progress.py` draws the live display, and `remedy.py` (**pure**) turns a row syncer will not
-clear into the command that clears it.
+clear into the command that clears it. `confirm.py` asks a `prompt:` rule's question, and its
+answer decides only whether `execute()` is called.
 
 ## A failed git call is never a state
 
@@ -85,15 +86,16 @@ Two notions of "needs attention" in one report means neither gets trusted.
   `apply` clears it without you. `behind → fast_forward` is queued work, not damage.
 - **A dirty tree outranks the action band**, whatever the branch state. syncer never resolves
   one, and it refuses every mutator that touches the tree.
+- **A `prompt:` rule's action is yours until you answer.** In `check` it sorts at WARNING or
+  above and draws `(asks first)`. Under `apply`, a yes hands the action to `execute()`. Its
+  guards can still refuse it. Every other answer ends `skipped` at WARNING or above.
 - **`row_severity` is checked before the state's own severity**, so `MUTATING_ACTIONS` (derived
   from `MUTATORS`, never listed twice) defines "syncer will handle this".
 - **Icon from the state, color from the severity.** Only the benign tick can understate a
   severity, so it is the only icon `SEVERITY_ICON` substitutes.
-- **The action arrow renders only for a mutating action, with one exception under `apply`.**
-  `skip`, `report` and `prompt` all mean "syncer changes nothing". `apply_line` defers to
-  `branch_line` when the action does not mutate and its outcome has no `message`. A `message` is
-  drawn with an arrow, since only an executed run can know one. A `prompt` outcome always carries
-  one, so `apply` draws an arrow for it.
+- **The action arrow renders only for a mutating action.** `skip` and `report` both mean
+  "syncer changes nothing", so `apply_line` defers to `branch_line` for them. A declined
+  `prompt:` outcome keeps the action its rule named, so it draws `→ push: skipped (you answered no)`.
 
 The summary line splits the same way (`N to sync` in cyan vs `N need you` in yellow).
 `RepoStatus.pending` exists because a `check` run recording `pulled` would write a mutation that
@@ -418,8 +420,9 @@ sort. Output is sorted by attention ascending (`synced → operation → warning
 repos needing action land nearest the prompt.
 
 **One run per user at a time.** `check`, `apply` and `fetch` each hold `hold_run_lock`
-(`run_lock.py`) for the whole run. It is an `fcntl.lockf` on `STATE_DIR/run.lock`, and a second
-run waits on it. The thread pool's locks cover one process. Two processes fetching one clone make
+(`run_lock.py`) for the whole run, except while `apply` waits on a question. It is an
+`fcntl.lockf` on `STATE_DIR/run.lock`, and a second run waits on it. The thread pool's locks
+cover one process. Two processes fetching one clone make
 git refuse the loser's ref update with "cannot lock ref ... is at X but expected Y".
 
 **A worker's exception is that repo's report, never the run's.** `run_one` catches it into an
@@ -438,6 +441,36 @@ process and short-circuits later ones. Canceling the queue alone leaves `shutdow
 measurement. Exit code 130. An aborted call *is* recorded as a `GitFailure`, because branches
 below an unfetched remote would be measured against stale refs. Its stderr matches no
 `diagnose` pattern.
+
+### Questions wait for the whole sweep, and the run lock is let go while they are open
+
+The worker does not run a `prompt:` rule's action. Where no static gate blocks it, the row holds
+a `PendingAsk` with the commits its question describes. Once `run_pool` returns,
+`settle_questions` (`report.py`) asks every question in path order and then runs each action
+answered yes. Nothing prompted runs until every question has its answer.
+
+- **No worker waits on a person.** Python delivers signals only to the main thread. When a worker
+  waits on stdin, Ctrl-C never reaches it. `shutdown(wait=True)` would then wait on it for good.
+- **The run lock is released while a question is open.** `RunLock.released()` unlocks around the
+  questions and takes the lock back before anything runs. Nobody may answer for hours. Holding
+  the lock across that wait would block every `check` and timer `fetch` until the answer came.
+- **The yes covers only the commits that the question showed.** `settle_questions` resolves the
+  branch and its upstream again before `execute()`. When either moved, as by a commit made while
+  the question was open, the row is refused with `MOVED_SINCE_ASKED`. The mutator's own live
+  re-checks still run after that.
+- **The flags decide without asking.** Under `--yes`, no rule asks. Under `--no-input`, every
+  prompted action is skipped. `check` takes both, because `TestBareInvocation` holds the two
+  verbs to one set of flags. So `check --yes` previews `apply --yes`. With no terminal on both
+  stdin and stderr, nothing is asked either. Each answer is then `NO_TERMINAL`, so a timer's
+  `apply` skips the prompted actions rather than hanging. The test reads both streams with
+  `isatty()`, because `console.is_terminal` is true under `FORCE_COLOR`.
+- **`q`, end of input, or an unreadable stdin declines the rest.** Each later question gets QUIT
+  without being shown. When a reply is not UTF-8, the question is asked again.
+- **Ctrl-C at a question declines every question**, the ones already answered yes included. The
+  sweep is finished and nothing prompted has run, so the run still renders and writes its event.
+  Ctrl-C during git work still exits 130.
+- **The answer is keyed.** `Outcome.answer` carries an `Answer`, and `ANSWER_TEXT` words it, as
+  `Refusal` and `REFUSAL_TEXT` do.
 
 ### Nothing may open a window, and a dead host is asked once
 
@@ -514,8 +547,9 @@ read-only checks and `task format` applies ruff's rewrites. `task` alone lists t
 
 A source module's tests sit in the module of the same name under `tests/`, except for `output.py`,
 `registry_issues.py` and `run_lock.py`. `test_repos.py` covers `output.py`'s status line and summary
-bar, and `test_main.py` covers `registry_issues.py` through `syncer issues`. No test asserts on the
-run lock; `conftest.py` only points it at a temp file. `test_policy.py` holds the exhaustive
+bar, and `test_main.py` covers `registry_issues.py` through `syncer issues`. `test_confirm.py`
+checks that `apply` asks its questions with the run lock released, and `conftest.py` points the
+lock at a temp file. `test_policy.py` holds the exhaustive
 primary-state × policy truth table, which is only possible because `decide()` is pure. Releases
 come from python-semantic-release off conventional commits. The notes go in the GitHub release
 body, and there is no changelog file.

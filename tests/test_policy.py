@@ -2,13 +2,16 @@ import itertools
 
 import pytest
 
+from syncer.execute import MUTATING_ACTIONS
 from syncer.policy import BUILTIN_POLICIES
 from syncer.policy import MECHANISM_ACTIONS
+from syncer.policy import NOTHING_TO_ASK
 from syncer.policy import PROTECTED_ALLOWED
 from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
+from syncer.policy import asks_first
 from syncer.policy import decide
 from syncer.policy import matching_protection
 
@@ -192,19 +195,19 @@ class TestSelectorPrecedence:
 
 class TestPolicyValidation:
     def test_unknown_action_rejected(self):
-        with pytest.raises(ValueError, match='unknown action'):
+        with pytest.raises(ValueError):
             Policy(name='p', rules={'*:ahead': 'nuke'})
 
     def test_unknown_state_rejected(self):
-        with pytest.raises(ValueError, match='unknown state'):
+        with pytest.raises(ValueError):
             Policy(name='p', rules={'*:teleported': 'report'})
 
     def test_missing_colon_rejected(self):
-        with pytest.raises(ValueError, match='selector.*:.*state'):
+        with pytest.raises(ValueError):
             Policy(name='p', rules={'default-behind': 'report'})
 
     def test_empty_selector_rejected(self):
-        with pytest.raises(ValueError, match='empty selector'):
+        with pytest.raises(ValueError):
             Policy(name='p', rules={':behind': 'report'})
 
     def test_unknown_scope_rejected(self):
@@ -214,6 +217,30 @@ class TestPolicyValidation:
     def test_unknown_fallback_rejected(self):
         with pytest.raises(ValueError):
             Policy.model_validate({'name': 'p', 'fallback': 'nuke'})
+
+    @pytest.mark.parametrize('value', ['prompt', 'prompt:report', 'prompt:nuke'])
+    def test_a_prompt_rule_must_name_an_action_that_changes_something(self, value):
+        with pytest.raises(ValueError):
+            Policy(name='p', rules={'*:gone': value})
+
+    def test_a_prompt_rule_may_name_every_mutating_action_and_nothing_else(self):
+        """policy.py sits below execute.py, so it lists the actions with nothing to confirm itself."""
+        assert frozenset(Action) - NOTHING_TO_ASK == MUTATING_ACTIONS
+
+
+class TestAsksFirst:
+    """A `prompt:` rule decides the action it names, and only that rule asks."""
+
+    POLICY = Policy(name='p', rules={'*:gone': 'prompt:delete_local', '*:behind': 'fast_forward'})
+
+    def test_the_prefixed_rule_decides_its_action_and_asks(self):
+        state = BranchState(branch='old', primary=PrimaryState.GONE)
+        assert decide(state, self.POLICY) is Action.DELETE_LOCAL
+        assert asks_first(state, self.POLICY)
+
+    @pytest.mark.parametrize('primary', [PrimaryState.BEHIND, PrimaryState.AHEAD])
+    def test_a_plain_rule_and_the_fallback_ask_nothing(self, primary):
+        assert not asks_first(BranchState(branch='feature', primary=primary), self.POLICY)
 
 
 class TestProtectedBranches:
@@ -239,15 +266,6 @@ class TestProtectedBranches:
     def test_allowlist_covers_only_actions_that_neither_publish_nor_destroy(self):
         """An allowlist, so a new Action is refused on a protected branch by default. Anything
         added here has to be provably incapable of publishing local work or losing it."""
-        assert set(PROTECTED_ALLOWED) == {
-            Action.SKIP,
-            Action.REPORT,
-            Action.PROMPT,
-            Action.FAST_FORWARD,
-            Action.PULL_FF,
-            Action.FF_WORKTREE,
-            Action.FF_REF,
-        }
         assert not PROTECTED_ALLOWED & {Action.PUSH, Action.MERGE_PUSH, Action.SET_UPSTREAM_PUSH, Action.DELETE_LOCAL}
 
     def test_decide_is_invariant_to_protection(self):

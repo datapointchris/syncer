@@ -55,6 +55,13 @@ class TestDecisionMatrix:
         assert generic['decisions']['ahead']['other'] == 'push'
         assert specific['decisions']['ahead']['other'] == 'report'
 
+    def test_a_prompt_rule_shows_its_prefix_and_still_decides_its_action(self, config_home):
+        (config_home / 'config.toml').write_text('[policies.tidy.rules]\n"*:gone" = "prompt:delete_local"\n')
+        shown = json.loads(runner.invoke(app, ['policy', 'show', 'tidy', '--json']).output)
+        assert shown['decisions']['gone']['other'] == 'prompt:delete_local'
+        record = json.loads(runner.invoke(app, ['policy', 'actions', 'show', 'delete_local', '--json']).output)
+        assert 'tidy' in record['decided_by']
+
 
 class TestPolicyList:
     def test_lists_every_builtin(self, config_home):

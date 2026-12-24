@@ -63,7 +63,6 @@ class Action(StrEnum):
     MERGE_PUSH = 'merge_push'
     SET_UPSTREAM_PUSH = 'set_upstream_push'
     DELETE_LOCAL = 'delete_local'
-    PROMPT = 'prompt'
 
 
 class Scope(StrEnum):
@@ -78,6 +77,13 @@ class Scope(StrEnum):
 VALID_STATES = {state.value for state in PrimaryState}
 VALID_ACTIONS = {action.value for action in Action}
 
+# A rule value carrying this prefix asks y/N before `apply` runs the action it names, as in
+# `"*:gone" = "prompt:delete_local"`. Per rule rather than per policy, so one policy can confirm
+# a delete while still fast-forwarding unasked.
+ASK_PREFIX = 'prompt:'
+# The actions that change nothing, so asking before one would confirm nothing.
+NOTHING_TO_ASK = frozenset({Action.SKIP, Action.REPORT})
+
 # What a protected branch still permits. An allowlist, not a denylist, so a new Action defaults
 # to refused on a protected branch — the safe direction. Everything here either does nothing or
 # advances the branch to what its upstream already contains: it publishes nothing and destroys
@@ -86,7 +92,6 @@ PROTECTED_ALLOWED = frozenset(
     {
         Action.SKIP,
         Action.REPORT,
-        Action.PROMPT,
         Action.FAST_FORWARD,
         Action.PULL_FF,
         Action.FF_WORKTREE,
@@ -206,8 +211,13 @@ class Policy(BaseModel):
                 raise ValueError(f'rule key {key!r} has an empty selector')
             if state not in VALID_STATES:
                 raise ValueError(f'rule key {key!r} has unknown state {state!r}; valid: {sorted(VALID_STATES)}')
-            if action not in VALID_ACTIONS:
+            if action == ASK_PREFIX.rstrip(':'):
+                raise ValueError(f"rule {key!r} maps to bare 'prompt'; name the action to confirm, as '{ASK_PREFIX}push'")
+            name = action.removeprefix(ASK_PREFIX)
+            if name not in VALID_ACTIONS:
                 raise ValueError(f'rule {key!r} maps to unknown action {action!r}; valid: {sorted(VALID_ACTIONS)}')
+            if name != action and Action(name) in NOTHING_TO_ASK:
+                raise ValueError(f'rule {key!r} maps to {action!r}, and {name} changes nothing, so there is nothing to confirm')
         return rules
 
 
@@ -279,7 +289,29 @@ def decide(state: BranchState, policy: Policy) -> Action:
     selector = deciding_selector(state, policy)
     if selector is None:
         return policy.fallback
-    return Action(policy.rules[f'{selector}:{state.primary.value}'])
+    return rule_action(policy.rules[f'{selector}:{state.primary.value}'])[0]
+
+
+def rule_action(value: str) -> tuple[Action, bool]:
+    """The action a rule value names, and whether `apply` asks before running it."""
+    name = value.removeprefix(ASK_PREFIX)
+    return Action(name), name != value
+
+
+def asks_first(state: BranchState, policy: Policy) -> bool:
+    """Pure: whether the rule deciding `state` asks before `apply` runs its action.
+
+    Beside decide() rather than in its return value, so decide() still answers one thing. The
+    fallback never asks, because it is a plain Action.
+    """
+    selector = deciding_selector(state, policy)
+    return selector is not None and rule_action(policy.rules[f'{selector}:{state.primary.value}'])[1]
+
+
+def decision_label(state: BranchState, policy: Policy) -> str:
+    """The decision as a rule would spell it: `prompt:push` where the rule asks first, else `push`."""
+    action = decide(state, policy).value
+    return f'{ASK_PREFIX}{action}' if asks_first(state, policy) else action
 
 
 # ---------- Built-in policies ---------- #

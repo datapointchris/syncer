@@ -154,7 +154,10 @@ watch_remote = ["develop", "dev", "uat", "prod"]
 #   selector   exact branch name  >  glob  >  role (default > current)  >  "*"
 #   state      synced | ahead | behind | diverged | no_upstream | gone | detached
 #   action     skip | report | fast_forward | push | merge_push | set_upstream_push
-#              | delete_local | prompt | pull_ff | ff_worktree | ff_ref
+#              | delete_local | pull_ff | ff_worktree | ff_ref
+#   prompt:    prefix any action that changes something, as "prompt:delete_local", and
+#              `syncer apply` asks y/N before running it. With no terminal to ask on, as under a
+#              timer, it does not run.
 #
 # Name intents, not mechanisms: fast_forward dispatches on where the branch is checked out, to
 # pull_ff (merge --ff-only, here), ff_worktree (the same merge, inside the linked worktree that
@@ -170,7 +173,7 @@ watch_remote = ["develop", "dev", "uat", "prod"]
 "*:ahead"             = "report"
 "*:diverged"          = "report"
 "*:detached"          = "report"
-"*:gone"              = "delete_local"
+"*:gone"              = "prompt:delete_local"
 """
 
 # JSON carries no comments, so the annotation rides in the `description` field of each entry —

@@ -39,6 +39,8 @@ from typing import NamedTuple
 
 from pydantic import BaseModel
 
+from syncer.confirm import ANSWER_TEXT
+from syncer.confirm import Answer
 from syncer.policy import PROTECTED_ALLOWED
 from syncer.policy import Action
 from syncer.policy import BranchState
@@ -85,6 +87,9 @@ class Refusal(StrEnum):
     DELETE_MERGE_TARGET = 'delete_merge_target'
     NOT_INTEGRATED = 'not_integrated'
     PROTECTED = 'protected'
+    # The settle step in report.py returns it, never a mutator: a yes describes the branch as the
+    # question showed it, and a commit made while the question was open would ride along unseen.
+    MOVED_SINCE_ASKED = 'moved_since_asked'
 
 
 # The single source of refusal wording. Fields come from refused's keyword arguments.
@@ -112,6 +117,7 @@ REFUSAL_TEXT: dict[Refusal, str] = {
     Refusal.DELETE_MERGE_TARGET: 'refusing to delete the merge target ({target})',
     Refusal.NOT_INTEGRATED: 'branch is not integrated into {target}',
     Refusal.PROTECTED: 'protected by {pattern!r}',
+    Refusal.MOVED_SINCE_ASKED: 'the branch moved after you were asked; nothing was changed',
 }
 
 # Stand-ins for the runtime values a refusal template interpolates, used when a reason is being
@@ -144,8 +150,8 @@ def describe_refusal(reason: Refusal) -> str:
 class Outcome(BaseModel):
     """Result of executing an action against a branch.
 
-    - skipped:  action was `skip` (silent no-op)
-    - reported: action was `report`/`prompt` (surfaced, no mutation)
+    - skipped:  action was `skip` (silent no-op), or a `prompt:` rule's question got no yes
+    - reported: action was `report` (surfaced, no mutation)
     - done:     mutation succeeded
     - refused:  a precondition failed at execute time — safe, no mutation attempted
     - failed:   a mutation was attempted and git rejected it (e.g. non-fast-forward push)
@@ -158,6 +164,13 @@ class Outcome(BaseModel):
     # The refusal's stable key. Anything that needs to *identify* a refusal reads this; message
     # is for display only, and nothing joins on its text.
     reason: Refusal | None = None
+    # What a `prompt:` rule's question got, when that question kept the action from running.
+    answer: Answer | None = None
+
+
+def declined(state: BranchState, action: Action, answer: Answer) -> Outcome:
+    """The action a `prompt:` rule named, not run because its question got no yes."""
+    return Outcome(branch=state.branch, action=action, status='skipped', answer=answer, message=ANSWER_TEXT[answer])
 
 
 def refused(state: BranchState, action: Action, reason: Refusal, **fields: object) -> Outcome:
@@ -412,9 +425,9 @@ MUTATORS: dict[Action, Callable[[BranchState, Repo, Policy], Outcome]] = {
     Action.DELETE_LOCAL: delete_local,
 }
 
-# The actions syncer performs, as opposed to the ones that only surface something (skip, report,
-# prompt). Derived from MUTATORS rather than listed again, so the reporter's notion of "syncer
-# will handle this" cannot drift from the set of things that actually have a mutator.
+# The actions syncer performs, as opposed to skip and report, which only surface something.
+# Derived from MUTATORS rather than listed again, so the reporter's notion of "syncer will handle
+# this" cannot drift from the set of things that actually have a mutator.
 MUTATING_ACTIONS: frozenset[Action] = frozenset(MUTATORS)
 
 # The mutators that never read or write a working tree at all: both move a ref whose branch is
@@ -477,14 +490,6 @@ ACTION_DOCS: dict[Action, ActionDoc] = {
     ),
     Action.REPORT: ActionDoc(
         summary='surface the branch and change nothing',
-        runs=None,
-        refuses=(),
-        never=None,
-        applies_to=frozenset(PrimaryState),
-        directions=NEITHER,
-    ),
-    Action.PROMPT: ActionDoc(
-        summary='ask before acting (not implemented; reports)',
         runs=None,
         refuses=(),
         never=None,
@@ -730,7 +735,4 @@ def execute(action: Action, state: BranchState, repo: Repo, policy: Policy) -> O
         return Outcome(branch=state.branch, action=action, status='skipped')
     if action == Action.REPORT:
         return Outcome(branch=state.branch, action=action, status='reported')
-    if action == Action.PROMPT:
-        # Interactive traverse is deferred to a later slice; degrade to a report.
-        return Outcome(branch=state.branch, action=action, status='reported', message='interactive prompt not implemented (v1)')
     return MUTATORS[action](state, repo, policy)

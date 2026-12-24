@@ -11,7 +11,6 @@ from syncer.execute import ACTION_DOCS
 from syncer.execute import CHECKOUT_REFUSALS
 from syncer.execute import MUTATING_ACTIONS
 from syncer.execute import REFUSAL_TEXT
-from syncer.execute import Outcome
 from syncer.execute import Refusal
 from syncer.execute import checkout_refusal
 from syncer.execute import describe_refusal
@@ -522,12 +521,6 @@ class TestNonMutatingActions:
         repo = make_repo(cloned_repo)
         outcome = execute(Action.REPORT, state_for(repo, 'main'), repo, POLICY)
         assert outcome.status == 'reported'
-
-    def test_prompt_degrades_to_report(self, cloned_repo):
-        repo = make_repo(cloned_repo)
-        outcome = execute(Action.PROMPT, state_for(repo, 'main'), repo, POLICY)
-        assert outcome.status == 'reported'
-        assert isinstance(outcome, Outcome)
 
 
 class TestDirtyRefusalMatchesExecute:

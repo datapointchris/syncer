@@ -53,6 +53,10 @@ from syncer.config import ToolConfig
 from syncer.config import repo_for
 from syncer.config import resolve_policies
 from syncer.config import resolve_policy_name
+from syncer.confirm import Answer
+from syncer.confirm import Answerer
+from syncer.confirm import Question
+from syncer.confirm import fixed_answer
 from syncer.diagnose import Cause
 from syncer.diagnose import FailureGroup
 from syncer.diagnose import group_failures
@@ -61,8 +65,10 @@ from syncer.execute import MUTATING_ACTIONS
 from syncer.execute import Outcome
 from syncer.execute import Refusal
 from syncer.execute import blocking_refusal
+from syncer.execute import declined
 from syncer.execute import describe_block
 from syncer.execute import execute
+from syncer.execute import refused
 from syncer.output import ICON_DOT
 from syncer.output import ICON_DOWNLOAD
 from syncer.output import ICON_ERR
@@ -81,6 +87,7 @@ from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
+from syncer.policy import asks_first
 from syncer.policy import decide
 from syncer.policy import is_watched_remote
 from syncer.progress import RunProgress
@@ -199,6 +206,23 @@ WARNING_STATES = {PrimaryState.AHEAD, PrimaryState.BEHIND, PrimaryState.DIVERGED
 ERROR_STATES = {PrimaryState.GONE, PrimaryState.DETACHED}
 
 
+@dataclass(frozen=True)
+class PendingAsk:
+    """A `prompt:` rule's action held for its answer, which comes once every repo is swept."""
+
+    repo: Repo
+    policy: Policy
+    # The branch's commit and its upstream's, as the question describes them. A yes runs the
+    # action only while both still resolve the same.
+    shown: tuple[str, ...] | None
+
+
+def compared_refs(state: BranchState) -> tuple[str, ...]:
+    """The refs whose commits a question describes, so a move between question and answer shows."""
+    branch = f'refs/heads/{state.branch}'
+    return (branch, state.upstream) if state.upstream else (branch,)
+
+
 @dataclass
 class BranchRow:
     state: BranchState
@@ -218,6 +242,10 @@ class BranchRow:
     # What the reader can run themselves, for a row syncer has decided not to clear. Empty
     # wherever `apply` would handle it: a command printed beside queued work invites a race.
     remedy: Remedy = field(default_factory=Remedy)
+    # Whether the deciding rule is a `prompt:` one, so `apply` runs the action only on a yes.
+    asks_first: bool = False
+    # Set under `apply` while the row's question is open. settle_questions answers it and clears it.
+    pending: PendingAsk | None = None
 
 
 @dataclass
@@ -297,6 +325,9 @@ def row_severity(row: BranchRow) -> Severity:
             return Severity.ERROR
         if row.outcome.status == 'done':
             return Severity.OPERATION
+        # The reader declined the action or was never asked, so the branch is still theirs.
+        if row.outcome.answer is not None:
+            return max(state_severity(row.state), Severity.WARNING)
     if row.state.primary in ERROR_STATES:
         return Severity.ERROR
     # Before the action band, and regardless of the branch state: a dirty tree is the one thing
@@ -307,8 +338,9 @@ def row_severity(row: BranchRow) -> Severity:
         return Severity.WARNING
     # An action syncer will actually perform, with nothing standing in its way: `apply` clears
     # this without you. It sorts above synced so you can see it, and below the rows needing hands.
+    # A `prompt:` rule's action waits on your yes, so it is a row needing hands.
     if row.action in MUTATING_ACTIONS and not row.blocked:
-        return Severity.OPERATION
+        return max(state_severity(row.state), Severity.WARNING) if row.asks_first else Severity.OPERATION
     return state_severity(row.state)
 
 
@@ -319,18 +351,22 @@ def row_style(row: BranchRow) -> tuple[str, str]:
     return SEVERITY_ICON.get(severity, icon) if icon == ICON_OK else icon, SEVERITY_COLOR[severity]
 
 
-def branch_prefix(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
-    """The colored state part of a line (icon, branch, flags, detail), without the action arrow."""
-    state = row.state
-    icon, color = row_style(row)
-
-    # For ahead/behind/diverged the commit counts carry the meaning; elsewhere use a label.
+def state_detail(state: BranchState) -> str:
+    """For ahead/behind/diverged the commit counts carry the meaning; elsewhere a label does."""
     counts = []
     if state.ahead:
         counts.append(f'{state.ahead} ahead')
     if state.behind:
         counts.append(f'{state.behind} behind')
-    detail_parts = counts or [STATE_LABEL.get(state.primary, state.primary.value)]
+    return ', '.join(counts) or STATE_LABEL.get(state.primary, state.primary.value)
+
+
+def branch_prefix(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
+    """The colored state part of a line (icon, branch, flags, detail), without the action arrow."""
+    state = row.state
+    icon, color = row_style(row)
+
+    detail_parts = [state_detail(state)]
     # Named with its count rather than the bare word 'dirty': the count is the difference between
     # a stray generated file and a day's work, and it is already read for the event snapshot.
     if state.dirty:
@@ -354,13 +390,14 @@ def branch_prefix(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str
 def branch_line(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
     """A report-only row. The arrow appears only when syncer will actually do something.
 
-    `skip`, `report` and `prompt` all mean "syncer changes nothing here", which the line already
-    conveys by existing — printing `→ skip` after every clean repo spent a column on the least
-    informative word in the vocabulary and made the arrow meaningless where it mattered.
+    `skip` and `report` both mean "syncer changes nothing here", which the line already conveys by
+    existing — printing `→ skip` after every clean repo spent a column on the least informative
+    word in the vocabulary and made the arrow meaningless where it mattered.
     """
     line = branch_prefix(row, uncommitted, stashes)
     if row.action in MUTATING_ACTIONS:
-        line = f'{line} [blue]→ {row.action.value}[/blue]'
+        asks = ' (asks first)' if row.asks_first else ''
+        line = f'{line} [blue]→ {row.action.value}{asks}[/blue]'
     if not row.blocked:
         return line
     return f'{line} [yellow](would refuse: {row.blocked_message or row.blocked.value})[/yellow]'
@@ -386,17 +423,17 @@ def outcome_suffix(outcome: Outcome) -> str:
 def apply_line(row: BranchRow, uncommitted: int = 0, stashes: int = 0) -> str:
     """An executed row, under the same rule `branch_line` follows: say nothing when nothing happened.
 
-    A non-mutating action can only produce `skipped` or `reported` — SKIP/REPORT/PROMPT are all in
-    PROTECTED_ALLOWED, so none of them can be refused, and `blocked` is None for all three. So
+    A non-mutating action can only produce `skipped` or `reported` — SKIP and REPORT are both in
+    PROTECTED_ALLOWED, so neither can be refused, and `blocked` is None for both. So
     `→ skip: skipped` after every clean repo was the same empty column the report path already
     dropped, restated as an outcome: 79 of 80 rows on a synced run, which is what cost the arrow
     its meaning on the row that had one.
 
-    A message is the sole exception, because only an executed run can know it — that is what apply
-    legitimately adds over check, so it is kept even for an action that changed nothing.
+    A `prompt:` rule's declined outcome keeps the action it named, so it draws its arrow with the
+    answer: `→ push: skipped (you answered no)`.
     """
     outcome = row.outcome
-    if outcome is None or (outcome.action not in MUTATING_ACTIONS and not outcome.message):
+    if outcome is None or outcome.action not in MUTATING_ACTIONS:
         return branch_line(row, uncommitted, stashes)
     return f'{branch_prefix(row, uncommitted, stashes)} {outcome_suffix(outcome)}'
 
@@ -438,15 +475,34 @@ def watched_remote_branches(repo: Repo, policy: Policy) -> list[tuple[str, str]]
     return [(branch, repo.branch_age(f'origin/{branch}')) for branch in repo.remote_only_branches() if is_watched_remote(branch, policy)]
 
 
-def build_branch_rows(repo: Repo, policy: Policy, tree: WorkingTree, apply: bool, *, fetched: bool = False) -> list[BranchRow]:
-    """Classify → decide → (execute if apply) for every in-scope branch. Shared by both surfaces."""
+def build_branch_rows(
+    repo: Repo,
+    policy: Policy,
+    tree: WorkingTree,
+    apply: bool,
+    *,
+    fetched: bool = False,
+    yes: bool = False,
+) -> list[BranchRow]:
+    """Classify → decide → (execute if apply) for every in-scope branch. Shared by both surfaces.
+
+    A `prompt:` rule's action does not run here. Its row holds a PendingAsk, and settle_questions
+    runs the action once its question is answered yes. A blocked action asks nothing: execute()
+    refuses it as it would unasked. Under `yes` no rule asks, so each runs as its plain action.
+    """
     rows = []
     for state in classify_repo(repo, policy, tree, fetched=fetched):
         action = decide(state, policy)
-        outcome = execute(action, state, repo, policy) if apply else None
+        asks = asks_first(state, policy) and not yes
         # The whole tree's dirtiness, matching what the execute-time guards consult. state.dirty is
         # scoped to the current branch, so it would under-report the refusal.
         blocked = blocking_refusal(action, state, policy, tree.dirty)
+        outcome = None
+        pending = None
+        if apply and asks and blocked is None:
+            pending = PendingAsk(repo=repo, policy=policy, shown=repo.resolve(*compared_refs(state)))
+        elif apply:
+            outcome = execute(action, state, repo, policy)
         rows.append(
             BranchRow(
                 state=state,
@@ -455,6 +511,8 @@ def build_branch_rows(repo: Repo, policy: Policy, tree: WorkingTree, apply: bool
                 blocked=blocked,
                 blocked_message=describe_block(blocked, action, state, policy) if blocked else '',
                 remedy=remedy_for(state, action, str(repo.path), blocked, outcome.reason if outcome else None),
+                asks_first=asks,
+                pending=pending,
             )
         )
     return rows
@@ -545,6 +603,7 @@ def build_repo_report(
     search_paths: list[Path],
     claimed_paths: set[Path],
     breaker: HostBreaker,
+    yes: bool = False,
 ) -> RepoBranchReport | None:
     """Do all git work for one repo (runs in a worker thread). Never touches the console.
 
@@ -639,7 +698,7 @@ def build_repo_report(
     breaker.record_success(repo.contacted_url)
     tree = repo.working_tree()
     try:
-        rows = build_branch_rows(repo, policy, tree, apply, fetched=True)
+        rows = build_branch_rows(repo, policy, tree, apply, fetched=True, yes=yes)
     except ClassifyError as exc:
         return failed_report(repo, label, repo_config, f'could not classify {exc.branch}', policy_name, tree)
     if any(row.outcome and row.outcome.status in ('done', 'failed') for row in rows):
@@ -671,8 +730,15 @@ def gather_reports(
     jitter: float = DEFAULT_JITTER_SECONDS,
     include_lifecycle: bool = False,
     show_progress: bool = False,
+    yes: bool = False,
+    answer: Answerer | None = None,
 ) -> list[RepoBranchReport]:
-    """Classify every unretired repo concurrently, and return the reports `run_pool` sorted."""
+    """Classify every unretired repo concurrently, and return the reports sorted by attention.
+
+    Under `apply`, `answer` answers the `prompt:` rules' questions once the sweep is done. With
+    none, nobody can answer, as under a timer, so no prompted action runs. Under `yes` no rule
+    asks, in `check` as in `apply`.
+    """
     repos = config.unretired_repos()
     if not repos:
         return []
@@ -688,8 +754,54 @@ def gather_reports(
         search_paths=[Path(p).expanduser() for p in config.search_paths],
         claimed_paths=config.registered_paths(),
         breaker=HostBreaker(),
+        yes=yes,
     )
-    return run_pool(repos, worker, jobs, show_progress)
+    reports = run_pool(repos, worker, jobs, show_progress)
+    if apply:
+        settle_questions(reports, answer or fixed_answer(Answer.NO_TERMINAL))
+    return reports
+
+
+def attention_order(report: RepoBranchReport) -> tuple[Severity, str]:
+    """Synced first and errors last, path-sorted within each, so the rows needing hands sit nearest the prompt."""
+    return report_severity(report), report.path
+
+
+def settle_questions(reports: list[RepoBranchReport], answer: Answerer) -> None:
+    """Answer every open question in path order, then run each action answered yes.
+
+    The questions wait for the whole sweep, so no worker waits on a person. `answer` releases the
+    run lock while it asks, so no other syncer run waits on one either. Nothing prompted runs until
+    every question has its answer.
+    """
+    held = [(report, row, row.pending) for report in sorted(reports, key=lambda report: report.path) for row in report.rows if row.pending]
+    if not held:
+        return
+    questions = [
+        Question(repo=report.label, branch=row.state.branch, action=row.action, detail=state_detail(row.state)) for report, row, _ in held
+    ]
+    ran: dict[int, tuple[RepoBranchReport, Repo]] = {}
+    for (report, row, pending), reply in zip(held, answer(questions), strict=True):
+        row.pending = None
+        row.outcome = answered_outcome(row, pending, reply)
+        row.remedy = remedy_for(row.state, row.action, str(pending.repo.path), row.blocked, row.outcome.reason)
+        if row.outcome.status in ('done', 'failed'):
+            ran[id(report)] = (report, pending.repo)
+    for report, repo in ran.values():
+        # An action that ran can change what git status says, as build_repo_report notes.
+        tree = repo.working_tree()
+        report.uncommitted, report.stashes = tree.uncommitted, tree.stashes
+    reports.sort(key=attention_order)
+
+
+def answered_outcome(row: BranchRow, pending: PendingAsk, reply: Answer) -> Outcome:
+    if reply is not Answer.YES:
+        return declined(row.state, row.action, reply)
+    # The yes covers the commits the question described. A commit made while it was open, here or
+    # by another syncer run, would otherwise be pushed or deleted unseen.
+    if pending.shown is None or pending.repo.resolve(*compared_refs(row.state)) != pending.shown:
+        return refused(row.state, row.action, Refusal.MOVED_SINCE_ASKED)
+    return execute(row.action, row.state, pending.repo, pending.policy)
 
 
 def run_pool(
@@ -745,7 +857,7 @@ def run_pool(
         finally:
             pool.shutdown(wait=True)
 
-    reports.sort(key=lambda report: (report_severity(report), report.path))
+    reports.sort(key=attention_order)
     return reports
 
 
@@ -815,11 +927,13 @@ def branch_json(report: RepoBranchReport) -> dict:
                 'dirty': row.state.dirty,
                 'worktree': row.state.worktree,
                 'action': row.action.value,
+                'asks_first': row.asks_first,
                 'blocked': row.blocked_message or None,
                 'blocked_reason': row.blocked.value if row.blocked else None,
                 'remedy': {'commands': list(row.remedy.commands), 'notes': list(row.remedy.notes)} if row.remedy else None,
                 'outcome': row.outcome.status if row.outcome else None,
                 'outcome_message': row.outcome.message or None if row.outcome else None,
+                'outcome_answer': row.outcome.answer.value if row.outcome and row.outcome.answer else None,
             }
             for row in report.rows
         ],
@@ -1012,10 +1126,12 @@ def report_branches(
     jitter: float = DEFAULT_JITTER_SECONDS,
     as_json: bool = False,
     verbose: bool = False,
+    yes: bool = False,
+    answer: Answerer | None = None,
 ) -> list[RepoBranchReport]:
     """Per-branch view. Returns the reports so the caller can set an exit code."""
     # include_lifecycle defaults False; progress is a terminal affordance and would corrupt --json.
-    reports = gather_reports(config, tool_config, cli_policy, apply, jobs, jitter, show_progress=not as_json)
+    reports = gather_reports(config, tool_config, cli_policy, apply, jobs, jitter, show_progress=not as_json, yes=yes, answer=answer)
     if as_json:
         emit_json({'repos': [branch_json(report) for report in reports], 'failures': failures_json(reports)})
         return reports

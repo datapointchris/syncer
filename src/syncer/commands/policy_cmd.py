@@ -22,6 +22,7 @@ from syncer.output import emit_json
 from syncer.output import error
 from syncer.output import examples_epilog
 from syncer.output import hint
+from syncer.policy import ASK_PREFIX
 from syncer.policy import BUILTIN_POLICIES
 from syncer.policy import PROTECTED_ALLOWED
 from syncer.policy import STATE_DOCS
@@ -29,9 +30,10 @@ from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
-from syncer.policy import decide
 from syncer.policy import deciding_selector
+from syncer.policy import decision_label
 from syncer.policy import matching_protection
+from syncer.policy import rule_action
 
 policy_app = typer.Typer(
     no_args_is_help=True,
@@ -75,14 +77,14 @@ ROLES: tuple[tuple[str, bool, bool], ...] = (
 
 
 def decision_matrix(policy: Policy, branch: str) -> dict[str, dict[str, str]]:
-    """Every primary state × every branch role, as decide() answers it.
+    """Every primary state × every branch role, as decide() answers it, spelled `prompt:push` where the rule asks first.
 
     Iterates PrimaryState rather than listing its members, so a new state appears here the day
     it is added instead of the day someone remembers to document it.
     """
     return {
         state.value: {
-            role: decide(BranchState(branch=branch, primary=state, is_default=is_default, is_current=is_current), policy).value
+            role: decision_label(BranchState(branch=branch, primary=state, is_default=is_default, is_current=is_current), policy)
             for role, is_default, is_current in ROLES
         }
         for state in PrimaryState
@@ -141,7 +143,7 @@ def rule_rows(policy: Policy, branch: str) -> list[dict]:
                     'rule': f'{selector}:{state.value}',
                     'state': state.value,
                     'matches': {'default': 'the default branch', 'current': 'the checked-out branch', 'other': 'any other branch'}[role],
-                    'action': decide(branch_state, policy).value,
+                    'action': decision_label(branch_state, policy),
                     'from': 'this rule' if winner == selector else (f'{winner}:{state.value}' if winner else 'fallback'),
                 }
             )
@@ -217,7 +219,11 @@ def action_record(action: Action, policies: dict[str, Policy]) -> dict:
         'decided_by': sorted(
             policy_name
             for policy_name, policy in policies.items()
-            if any(action.value in by_role.values() for by_role in decision_matrix(policy, DEFAULT_MATRIX_BRANCH).values())
+            if any(
+                rule_action(label)[0] is action
+                for by_role in decision_matrix(policy, DEFAULT_MATRIX_BRANCH).values()
+                for label in by_role.values()
+            )
         ),
     }
 
@@ -259,6 +265,11 @@ def actions_list(
         )
     console.print(table)
     console.print()
+    console.print(
+        f'A rule can prefix any action that changes something with {ASK_PREFIX}, as "{ASK_PREFIX}delete_local".'
+        ' apply then asks y/N before running it, and with no terminal it does not run.',
+        soft_wrap=True,
+    )
     console.print('syncer policy actions show <action>    what one of them runs, and what refuses it', soft_wrap=True)
 
 
@@ -284,6 +295,8 @@ def actions_show(
     except ValueError:
         error(f'unknown action {action_name!r}')
         hint(f'known actions: {", ".join(a.value for a in Action)}')
+        if action_name.startswith(ASK_PREFIX.rstrip(':')):
+            hint(f'{ASK_PREFIX} is a prefix on a rule\'s action, as "{ASK_PREFIX}delete_local", rather than an action')
         raise typer.Exit(2) from None
 
     policies = resolve_policies(load_tool_config())
@@ -395,7 +408,7 @@ def policy_show(
                 'branch': branch,
                 'decisions': matrix,
                 'protected_by': protected_by,
-                # decisions stays the pure decide() answer; this is what execute() would then
+                # decisions stays what the rules decide; this is what execute() would then
                 # refuse, so a caller asking "will syncer push to develop" gets both halves.
                 'blocked_actions': blocked_actions,
             }
@@ -449,8 +462,8 @@ def policy_show(
     decisions.add_column('other')
     for state, by_role in matrix.items():
         cells = [
-            f'[yellow]{action} (refused)[/yellow]' if action in blocked_actions else action
-            for action in (by_role[role] for role, _, _ in ROLES)
+            f'[yellow]{label} (refused)[/yellow]' if rule_action(label)[0].value in blocked_actions else label
+            for label in (by_role[role] for role, _, _ in ROLES)
         ]
         decisions.add_row(f'  {state}', *cells)
     console.print(decisions)
