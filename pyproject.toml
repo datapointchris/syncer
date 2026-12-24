@@ -7,9 +7,9 @@ license = "MIT"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "typer>=0.15.0",
+    "typer>=0.16.1",
     "rich>=13.0.0",
-    "pydantic>=2.6.0",
+    "pydantic>=2.8.0",
     "pyselfupdate[typer]>=0.5.4",
 ]
 
