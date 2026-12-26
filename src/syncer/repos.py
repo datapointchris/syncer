@@ -837,7 +837,9 @@ class Repo:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # --quiet, as fetch does: git writes progress to stderr even when it succeeds, and
         # without it the returned text is chatter on success and chatter-plus-error on failure.
-        argv = ('clone', '--quiet', self.url, str(self.path))
+        # `--`: the URL and path come from the registry, and one starting with '-' stays an
+        # argument rather than becoming an option to git.
+        argv = ('clone', '--quiet', '--', self.url, str(self.path))
         # Not _git: there is no repo to run inside yet. Records by hand so a clone failure joins
         # the same set the failure summary groups by cause.
         result = run_command(['git', *argv], timeout=self.timeout * CLONE_TIMEOUT_MULTIPLIER)
@@ -873,12 +875,13 @@ class Repo:
 
     def _adopt_directory(self) -> tuple[bool, str]:
         """The steps of clone_into_existing, so one caller owns removing .git on every failure."""
-        argv = ('init', '--quiet', str(self.path))
+        # `--` before each registry value, as clone() has it, so neither can become an option.
+        argv = ('init', '--quiet', '--', str(self.path))
         init = run_command(['git', *argv], timeout=self.timeout)
         if init.returncode != 0:
             self.failures.append(GitFailure(argv=argv, returncode=init.returncode, stderr=init.stderr.strip()))
             return False, init.stderr.strip()
-        added = self._git('remote', 'add', 'origin', self.url)
+        added = self._git('remote', 'add', '--', 'origin', self.url)
         if added.returncode != 0:
             return False, added.stderr.strip()
         # A first fetch downloads what a clone downloads, so it gets a clone's ceiling.

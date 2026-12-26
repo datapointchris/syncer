@@ -259,7 +259,8 @@ def reachability_checks(config: SyncerConfig) -> list[Check]:
     checks = []
     for host, url in hosts:
         label = host or url
-        result = run_command(['git', 'ls-remote', '--exit-code', '-h', url], timeout=PROBE_TIMEOUT_SECONDS)
+        # `--` keeps a registry URL that starts with '-' a repository, never an option.
+        result = run_command(['git', 'ls-remote', '--exit-code', '-h', '--', url], timeout=PROBE_TIMEOUT_SECONDS)
         if result.returncode == 0:
             checks.append(Check('reach', Status.OK, f'{label} reachable'))
             continue
