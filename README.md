@@ -41,7 +41,7 @@ syncer apply                           # execute the safe actions
 
 `config init` writes a **minimal** starter — nothing in either file needs deleting. The fully annotated versions, with every option exercised, are reference material: `syncer config example config` and `syncer config example registry`.
 
-`config scan` reads each repo's real `origin` to work out its owner and host, so a directory holding both your own repos and third-party clones scans correctly. It prints to stdout for review; `--write` puts it at the path syncer reads, and only when no registry is there.
+`config scan` reads each repo's real `origin` to work out its owner and host, so a directory holding both your own repos and third-party clones scans correctly. It prints to stdout for review; `--write` puts it at the path syncer reads, and only where that file is absent or lists no repos yet.
 
 **When something does not work, run `syncer doctor` first.** It reports git, the resolved config
 and registry paths *and what chose each of them*, whether the remotes can actually be reached
@@ -108,7 +108,7 @@ The registry resolves in three rungs, and `-c/--repos-file` beats all of them: `
 
 Each repo declares a `status`: `active`, `dormant`, or `retired`. syncer keeps active and dormant repos in sync alike, because a dormant clone still falls behind its remote, and skips retired ones. `issues` and `stats` leave a retired repo out too, and `issues` never calls its clone untracked. An entry with no status is synced too, and `syncer config validate` names it.
 
-`search_paths` are what `syncer issues` scans for repos that moved or aren't tracked; `exclude_paths` disclaims a subtree inside them, for directories another registry owns. **Syncer never modifies a registry that holds repos** — `issues` reports drift and you fix the paths by hand. Only `config init` and `config scan --write` write one, and both refuse the moment the file lists any.
+`search_paths` are what `syncer issues` scans for repos that moved or aren't tracked; `exclude_paths` disclaims a subtree inside them, for directories another registry owns. **Syncer never modifies a registry that holds repos** — `issues` reports drift and you fix the paths by hand. The only commands that write one are `config init`, `config edit registry` and `config scan --write`. `config init` and `config edit registry` create an absent file. `config scan --write` writes where the file is absent or lists no repos. Each refuses the moment the file lists any.
 
 `issues` also flags a clone whose `origin` disagrees with what the registry declares. `gh repo clone <bare-name>` resolves to the authenticated user, so a reference repo that also exists under your own account silently gets your fork as its upstream and pulls from it forever, and nothing else would tell you. Comparison normalizes https, scp-style SSH and `ssh://` with a port to the same thing, so cloning over SSH against an https registry isn't a false positive. Report-only: a deliberate fork is indistinguishable from a mistake without asking, so the remote is never rewritten.
 

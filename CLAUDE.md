@@ -248,10 +248,11 @@ it, and advancing it is expected.
 - **`repos.json`** (default `$XDG_CONFIG_HOME/syncer/repos.json`) — the portable repo **identity
   registry**: `owner`, `host`, `search_paths`, `exclude_paths`, and per-repo `{name, path, status,
   description, owner?, sync_policy?, toolchain?}`. **syncer never modifies one that holds repos**,
-  since other tools may read it. `issues` reports drift but tells you to fix paths by hand. Only
-  two commands write, and both only *create*: `config init` scaffolds an absent file, and
-  `config scan --write` fills one that is absent or empty. Both refuse once the file lists repos,
-  and `scan` treats an unparsable file as content.
+  since other tools may read it. `issues` reports drift but tells you to fix paths by hand. The
+  only writers are `config init`, `config edit registry` and `config scan --write`, and each only
+  *creates*: `config init` and `config edit registry` scaffold an absent file, and
+  `config scan --write` fills one that is absent or lists no repos. Each refuses once the file
+  lists repos, and `scan` treats an unparsable file as content.
 - **`config.toml`** (`$XDG_CONFIG_HOME/syncer/config.toml`) — **machine-local** tool config:
   `repos_registry`, `default_policy`, custom `[policies.*]`, `[repo_overrides]`, and `git_timeout_seconds`.
 

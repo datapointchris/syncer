@@ -175,8 +175,8 @@ def config_scan(
 
     Prints to stdout by default so you can review it — `syncer config scan ~/code > repos.json`
     works, and so does piping it through jq. `--write` puts it at the path syncer reads, and
-    only when no registry is there: this file may be shared with other tools, so syncer creates
-    one that is absent and never rewrites one that exists.
+    only where that file is absent or lists no repos yet: this file may be shared with other
+    tools, so syncer never rewrites one that lists repos.
     """
     found: list[Path] = []
     for path in paths:
