@@ -32,7 +32,6 @@ from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.config import repo_for
 from syncer.config import resolve_policies
-from syncer.config import resolve_policy_name
 from syncer.output import ICON_DOT
 from syncer.output import ICON_ERR
 from syncer.output import ICON_OK
@@ -53,9 +52,11 @@ from syncer.report import render_failure_summary
 from syncer.report import render_report
 from syncer.report import render_tag_findings
 from syncer.report import report_severity
+from syncer.report import resolve_repo_policy
 from syncer.report import run_pool
 from syncer.report import screen_label
 from syncer.report import skipped_report
+from syncer.report import visible_reports
 from syncer.repos import PathState
 from syncer.repos import RefMoves
 from syncer.repos import Repo
@@ -116,12 +117,10 @@ def build_fetch_report(
         return lifecycle(Lifecycle.NO_REMOTE)
 
     # The policy decides only whether the fetch prunes, exactly as it does for `check`.
-    policy_name = resolve_policy_name(repo_config, tool_config).name
-    policy = policies.get(policy_name)
-    if policy is None:
-        return RepoBranchReport(
-            label=label, path=repo_config.path, name=repo_config.name, policy_name=policy_name, error=f'unknown policy {policy_name!r}'
-        )
+    resolved = resolve_repo_policy(repo_config, tool_config, policies, None)
+    if isinstance(resolved, RepoBranchReport):
+        return resolved
+    policy_name, policy = resolved
 
     before = repo.remote_refs()
     if before is None:
@@ -177,12 +176,6 @@ def summary_counts(reports: list[RepoBranchReport]) -> dict[str, int]:
 def needs_attention(report: RepoBranchReport) -> bool:
     """Shown without `-v`: a repo not fetched, one not cloned yet, or one whose new tags did not arrive."""
     return report_severity(report) is Severity.ERROR or report.lifecycle is Lifecycle.NOT_CLONED or report.tag_fetch_error is not None
-
-
-def visible_reports(reports: list[RepoBranchReport], verbose: bool) -> list[RepoBranchReport]:
-    """A skipped repo is left out at both levels, because the failure summary names its host once."""
-    candidates = [report for report in reports if report.skipped is None]
-    return candidates if verbose else [report for report in candidates if needs_attention(report)]
 
 
 def describe_moves(moves: RefMoves) -> str:
@@ -262,7 +255,7 @@ def run_fetch(
         note_no_repo_covered(config)
         return reports
     print_summary_line(summary_counts(reports))
-    for report in visible_reports(reports, verbose):
+    for report in visible_reports(reports, verbose, attention=needs_attention):
         render_fetch_report(report)
     render_failure_summary(reports)
     return reports

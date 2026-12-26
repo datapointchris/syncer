@@ -581,6 +581,26 @@ def crashed_report(repo_config: RepoConfig, exc: Exception) -> RepoBranchReport:
     )
 
 
+def resolve_repo_policy(
+    repo_config: RepoConfig, tool_config: ToolConfig, policies: dict[str, Policy], cli_policy: str | None
+) -> tuple[str, Policy] | RepoBranchReport:
+    """The policy a repo runs under, by name, or the error report for a name no policy carries.
+
+    `check`, `apply` and `fetch` all ask this, so an unknown policy reads the same in each.
+    """
+    policy_name = resolve_policy_name(repo_config, tool_config, cli_policy).name
+    policy = policies.get(policy_name)
+    if policy is None:
+        return RepoBranchReport(
+            label=screen_label(repo_config),
+            path=repo_config.path,
+            name=repo_config.name,
+            policy_name=policy_name,
+            error=f'unknown policy {policy_name!r}',
+        )
+    return policy_name, policy
+
+
 def occupied_note(path: Path) -> str:
     """What is at stake, since a bare `would clone` against an occupied path reads as an oversight."""
     try:
@@ -682,12 +702,10 @@ def build_repo_report(
     if not remotes:
         return lifecycle(Lifecycle.NO_REMOTE) if include_lifecycle else None
 
-    policy_name = resolve_policy_name(repo_config, tool_config, cli_policy).name
-    policy = policies.get(policy_name)
-    if policy is None:
-        return RepoBranchReport(
-            label=label, path=repo_config.path, name=repo_config.name, policy_name=policy_name, error=f'unknown policy {policy_name!r}'
-        )
+    resolved = resolve_repo_policy(repo_config, tool_config, policies, cli_policy)
+    if isinstance(resolved, RepoBranchReport):
+        return resolved
+    policy_name, policy = resolved
 
     # The breaker is asked before the fetch, so a host that has already refused this run costs
     # nothing further. It is keyed on where this clone really points, which is not always where
@@ -882,15 +900,18 @@ def needs_attention(report: RepoBranchReport) -> bool:
     )
 
 
-def visible_reports(reports: list[RepoBranchReport], verbose: bool) -> list[RepoBranchReport]:
-    """The reports to render: everything under `-v`, only what needs attention otherwise.
+def visible_reports(
+    reports: list[RepoBranchReport], verbose: bool, attention: Callable[[RepoBranchReport], bool] = needs_attention
+) -> list[RepoBranchReport]:
+    """The reports to render: everything under `-v`, only what `attention` picks otherwise.
 
     A skipped repo is excluded at *both* levels, `-v` included. Its whole explanation is the
     one cause named in the failure summary, and one line per repo is the noise the skip exists to
-    prevent — sixty of them is what a closed host would produce.
+    prevent — sixty of them is what a closed host would produce. Each verb passes its own
+    `attention`, since what is worth a line differs between them, and the skip rule does not.
     """
     candidates = [report for report in reports if report.skipped is None]
-    return candidates if verbose else [report for report in candidates if needs_attention(report)]
+    return candidates if verbose else [report for report in candidates if attention(report)]
 
 
 def hidden_count(reports: list[RepoBranchReport], visible: list[RepoBranchReport]) -> int:
