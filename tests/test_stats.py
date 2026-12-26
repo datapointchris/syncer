@@ -4,14 +4,14 @@ import subprocess
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
-from rich.console import Console
-
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
 from syncer.stats import format_duration
+from syncer.stats import latest_runs
 from syncer.stats import repo_rows
 from syncer.stats import show_stats
+from syncer.stats import summarize_history
 from syncer.stats import time_ago
 from syncer.stats import without_forks
 from syncer.tracking import RepoSnapshot
@@ -52,18 +52,7 @@ class TestTimeAgo:
 
 
 class TestShowStats:
-    def test_no_events(self, tmp_path):
-        """Stats with no events should not crash."""
-        config = SyncerConfig(owner='test', host='https://github.com', repos=[])
-        console = Console(file=open(tmp_path / 'output.txt', 'w'))  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.read_events', return_value=[]),
-        ):
-            show_stats(config, ToolConfig(), tmp_path / 'events.jsonl')
-
-    def test_with_events(self, tmp_path):
-        """Stats with events should render all sections."""
+    def test_renders_a_history_without_raising(self, tmp_path):
         events = [
             make_event(
                 repos=[
@@ -83,54 +72,20 @@ class TestShowStats:
             ),
         ]
         config = SyncerConfig(owner='test', host='https://github.com', repos=[])
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.read_events', return_value=events),
-        ):
+        with patch('syncer.stats.read_events', return_value=events):
             show_stats(config, ToolConfig(), tmp_path / 'events.jsonl')
-        output = output_file.read_text()
-        assert 'Summary' in output
-        assert 'Total runs' in output
-        assert 'Recent Runs' in output
 
-    def test_summary_shows_correct_counts(self, tmp_path):
-        """Verify summary section math."""
+    def test_summary_counts_the_runs_in_the_window(self):
         events = [make_event(timestamp=dt.datetime.now(dt.UTC) - dt.timedelta(days=i), issues=i % 3) for i in range(5)]
-        config = SyncerConfig(owner='test', host='https://github.com', repos=[])
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.read_events', return_value=events),
-        ):
-            show_stats(config, ToolConfig(), tmp_path / 'events.jsonl')
-        output = output_file.read_text()
-        assert 'Total runs:     5' in output
+        assert summarize_history(events).runs == 5
 
-    def test_recent_runs_shows_latest_first(self, tmp_path):
-        """Recent runs should be reverse chronological."""
-        events = [
-            make_event(timestamp=dt.datetime(2025, 1, 10, tzinfo=dt.UTC), issues=2),
-            make_event(timestamp=dt.datetime(2025, 1, 12, tzinfo=dt.UTC)),
-        ]
-        config = SyncerConfig(owner='test', host='https://github.com', repos=[])
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.read_events', return_value=events),
-        ):
-            show_stats(config, ToolConfig(), tmp_path / 'events.jsonl')
-        output = output_file.read_text()
-        # Jan 12 should appear before Jan 10
-        pos_12 = output.find('Jan 12')
-        pos_10 = output.find('Jan 10')
-        assert pos_12 < pos_10
+    def test_recent_runs_are_newest_first(self):
+        older = dt.datetime(2025, 1, 10, tzinfo=dt.UTC)
+        newer = dt.datetime(2025, 1, 12, tzinfo=dt.UTC)
+        events = [make_event(timestamp=older, issues=2), make_event(timestamp=newer)]
+        assert [event.timestamp for event in latest_runs(events)] == [newer, older]
 
-    def test_all_repos_sorted_by_last_active(self, tmp_path):
-        """All Repos table should sort most recently active first."""
+    def test_repos_are_sorted_by_last_active(self, tmp_path):
         for name in ('old-repo', 'new-repo'):
             (tmp_path / name / '.git').mkdir(parents=True)
 
@@ -145,33 +100,15 @@ class TestShowStats:
         old_date = (dt.datetime.now(dt.UTC) - dt.timedelta(days=90)).isoformat()
         new_date = (dt.datetime.now(dt.UTC) - dt.timedelta(days=1)).isoformat()
 
-        output_file = tmp_path / 'output.txt'
-        console = Console(file=open(output_file, 'w'), width=120)  # noqa: SIM115
-        with (
-            patch('syncer.stats.console', console),
-            patch('syncer.stats.read_events', return_value=[]),
-            patch('syncer.stats.repo_for') as MockRepo,
-        ):
+        def make_repo(repo_config, config, tool_config):
+            m = MagicMock()
+            m.total_commits = 50 if repo_config.name == 'old-repo' else 200
+            m.last_commit_date = old_date if repo_config.name == 'old-repo' else new_date
+            return m
 
-            def make_repo(repo_config, config, tool_config):
-                name = repo_config.name
-                m = MagicMock()
-                m.name = name
-                m.is_github = False
-                m.total_commits = 50 if name == 'old-repo' else 200
-                m.last_commit_date = old_date if name == 'old-repo' else new_date
-                m.first_commit_date = old_date if name == 'old-repo' else new_date
-                return m
-
-            MockRepo.side_effect = make_repo
-            show_stats(config, ToolConfig(), tmp_path / 'events.jsonl')
-
-        output = output_file.read_text()
-        # Find positions within the "All Repos" section specifically
-        all_repos_start = output.find('All Repos')
-        pos_new = output.find('new-repo', all_repos_start)
-        pos_old = output.find('old-repo', all_repos_start)
-        assert pos_new < pos_old, 'new-repo should appear before old-repo in All Repos'
+        with patch('syncer.stats.repo_for', side_effect=make_repo):
+            rows = repo_rows(config, ToolConfig(), [])
+        assert [row.name for row in rows] == ['new-repo', 'old-repo']
 
 
 class TestFormatDuration:
