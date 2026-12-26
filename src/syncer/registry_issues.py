@@ -133,7 +133,9 @@ def render_registry_issue(issue: RegistryIssue) -> None:
             console.print(f'    origin is {issue.origin}')
             console.print(f'    registry expects {issue.expected_origin} (fix the remote or repos.json manually)')
         case IssueKind.USING_MASTER:
-            message = 'using master (fork)' if issue.is_fork else 'using master'
+            # None is a question GitHub left unanswered, so it is not printed as "not a fork".
+            fork_note = {True: ' (fork)', None: ' (fork unknown)'}.get(issue.is_fork, '')
+            message = f'using master{fork_note}'
             console.print(status_line(ICON_WARN, issue.label, message, 'yellow', branch='master'))
         case IssueKind.UNTRACKED:
             console.print(status_line(ICON_WARN, issue.label, 'untracked (not in the registry)', 'yellow'))

@@ -7,12 +7,14 @@ from unittest.mock import patch
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
+from syncer.repos import fork_answers
 from syncer.stats import format_duration
 from syncer.stats import latest_runs
 from syncer.stats import repo_rows
 from syncer.stats import show_stats
 from syncer.stats import summarize_history
 from syncer.stats import time_ago
+from syncer.stats import unanswered_fork_count
 from syncer.stats import without_forks
 from syncer.tracking import RepoSnapshot
 from syncer.tracking import RunSummary
@@ -147,6 +149,7 @@ class TestWithoutForks:
         rows = repo_rows(config, ToolConfig(), [])
         answer = json.dumps({'data': {'r0': {'isFork': False}, 'r1': {'isFork': True}, 'r2': None}})
         with patch('syncer.repos.run_command', return_value=subprocess.CompletedProcess([], 1, answer, '')) as run_command:
-            kept = without_forks(rows)
-        assert [row.name for row in kept] == ['mine', 'private']
+            answers = fork_answers(row.clone for row in rows if row.clone)
+        assert [row.name for row in without_forks(rows, answers)] == ['mine', 'private']
+        assert unanswered_fork_count(rows, answers) == 1
         run_command.assert_called_once()

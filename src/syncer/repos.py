@@ -824,8 +824,9 @@ class Repo:
         return 'github.com' in self.url
 
     @property
-    def is_fork(self) -> bool:
-        return self in forks_on_github([self])
+    def is_fork(self) -> bool | None:
+        """Whether GitHub calls this repo a fork, or None where GitHub gave no answer."""
+        return fork_answers([self]).get(self)
 
     def clone(self) -> tuple[bool, str]:
         """Clone into the registry path. Returns (ok, stderr), like every other mutator.
@@ -900,15 +901,18 @@ class Repo:
         return True, ''
 
 
-def forks_on_github(repos: Iterable[Repo]) -> set[Repo]:
-    """The repos that GitHub calls forks, asked for in one `gh` call per FORK_QUERY_SIZE of them.
+def fork_answers(repos: Iterable[Repo]) -> dict[Repo, bool]:
+    """Whether GitHub calls each repo a fork, asked for in one `gh` call per FORK_QUERY_SIZE of them.
 
     A call per repo costs a process start and a round trip each, and GitHub throttles a burst of
     parallel ones. GitHub answers null for a repo it cannot show, and `gh` then exits 1 with every
-    other answer still on stdout. So stdout is read whatever the exit code, and a repo with no
-    answer counts as no fork.
+    other answer still on stdout. So stdout is read whatever the exit code.
+
+    Only the repos GitHub answered for are keys. A repo off GitHub, one GitHub answered null for,
+    and each repo of a batch `gh` could not run for are absent, so a caller reads them as unknown
+    rather than as no fork.
     """
-    forks: set[Repo] = set()
+    answers: dict[Repo, bool] = {}
     for batch in batched((repo for repo in repos if repo.is_github), FORK_QUERY_SIZE, strict=False):
         fields = ' '.join(
             f'r{index}: repository(owner: {json.dumps(repo.owner)}, name: {json.dumps(repo.name)}) {{ isFork }}'
@@ -916,11 +920,14 @@ def forks_on_github(repos: Iterable[Repo]) -> set[Repo]:
         )
         try:
             result = run_command(['gh', 'api', 'graphql', '-f', f'query={{ {fields} }}'], timeout=batch[0].timeout)
-            answers = json.loads(result.stdout).get('data') or {}
+            data = json.loads(result.stdout).get('data') or {}
         except (OSError, ValueError):  # no gh on this machine, or no JSON from it
             continue
-        forks.update(repo for index, repo in enumerate(batch) if (answers.get(f'r{index}') or {}).get('isFork'))
-    return forks
+        for index, repo in enumerate(batch):
+            is_fork = (data.get(f'r{index}') or {}).get('isFork')
+            if isinstance(is_fork, bool):
+                answers[repo] = is_fork
+    return answers
 
 
 def find_repo_in_search_paths(name: str, search_paths: list[Path], claimed_paths: set[Path] | None = None) -> Path | None:

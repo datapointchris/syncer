@@ -17,7 +17,7 @@ from syncer.output import console
 from syncer.report import screen_label
 from syncer.repos import PathState
 from syncer.repos import Repo
-from syncer.repos import forks_on_github
+from syncer.repos import fork_answers
 from syncer.repos import path_state
 from syncer.tracking import RepoSnapshot
 from syncer.tracking import SyncRunEvent
@@ -271,10 +271,18 @@ def repo_rows(config: SyncerConfig, tool_config: ToolConfig, events: list[SyncRu
     return sorted(rows, key=lambda row: row.last_commit_at or dt.datetime.min.replace(tzinfo=dt.UTC), reverse=True)
 
 
-def without_forks(repos: list[RepoRow]) -> list[RepoRow]:
-    """The rows both graphs draw, since a fork's commits and age are mostly its parent's."""
-    forks = forks_on_github(row.clone for row in repos if row.clone)
-    return [row for row in repos if row.clone not in forks]
+def without_forks(repos: list[RepoRow], answers: dict[Repo, bool]) -> list[RepoRow]:
+    """The rows both graphs draw, since a fork's commits and age are mostly its parent's.
+
+    A repo GitHub gave no answer for stays. Leaving those out would empty both graphs whenever
+    `gh` is missing, so `unanswered_fork_count` says how many were kept unchecked instead.
+    """
+    return [row for row in repos if not (row.clone and answers.get(row.clone))]
+
+
+def unanswered_fork_count(repos: list[RepoRow], answers: dict[Repo, bool]) -> int:
+    """The GitHub repos whose fork status GitHub did not give."""
+    return sum(1 for row in repos if row.clone and row.clone.is_github and row.clone not in answers)
 
 
 def status_text(snap: RepoSnapshot | None) -> str:
@@ -375,7 +383,17 @@ def show_stats(config: SyncerConfig, tool_config: ToolConfig, events_file: Path)
 
     show_summary(events)
     repos = repo_rows(config, tool_config, events)
-    not_forked = without_forks(repos)
+    answers = fork_answers(row.clone for row in repos if row.clone)
+    not_forked = without_forks(repos, answers)
+    unanswered = unanswered_fork_count(repos, answers)
+    if unanswered:
+        which = (
+            '1 repo is a fork, so the graphs below include it'
+            if unanswered == 1
+            else f'{unanswered} repos are forks, so the graphs below include them'
+        )
+        console.print()
+        console.print(f'  [dim]GitHub did not say whether {which}.[/dim]')
     show_commits_graph(not_forked)
     show_repo_age(not_forked)
     show_frequently_dirty(events)

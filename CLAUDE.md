@@ -280,7 +280,10 @@ both exits: create one there, or drop the pointer.
 - **A registry is a self-contained set.** `-c` swaps the whole working set and never merges.
   `owner` and `host` are optional, so an all-third-party registry works. Repos not owned by the
   registry owner skip the `using master` check, and `owns_branch_naming = false` turns it off for
-  a whole registry. `is_fork` short-circuits off GitHub, since `gh` cannot answer for other hosts.
+  a whole registry. `is_fork` is `None` wherever GitHub
+  gave no answer: off GitHub, since `gh` cannot answer for other hosts, and wherever `gh` fails or
+  answers null. `issues` then prints `fork unknown`, and `stats` keeps the repo in its graphs and
+  counts it in a note, rather than reading the gap as "not a fork".
 - `config scan PATHS...` derives each entry's owner and host from its **real origin**, so a
   directory mixing your repos with third-party clones scans correctly. It prints by default.
 

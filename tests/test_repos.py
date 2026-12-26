@@ -281,15 +281,15 @@ class TestIsFork:
     def test_is_fork_gh_fails(self, git_repo):
         repo = make_repo(git_repo)
         with patch_git(returncode=1, stderr='error'):
-            assert repo.is_fork is False
+            assert repo.is_fork is None
 
     def test_non_github_host_never_invokes_gh(self, git_repo):
         """gh only speaks to GitHub, so asking it about a Bitbucket repo is a subprocess per
-        repo that always answers 'no'."""
+        repo that never answers."""
         repo = make_repo(git_repo, url='git@bitbucket.org:myworkspace/payments.git')
         assert repo.is_github is False
         with patch('syncer.repos.subprocess.Popen') as popen:
-            assert repo.is_fork is False
+            assert repo.is_fork is None
         popen.assert_not_called()
 
     def test_github_ssh_url_is_recognized(self, git_repo):
