@@ -651,18 +651,25 @@ def build_repo_report(
         if apply:
             # repo.url, not contacted_url: there is no clone yet, so there is no origin to read —
             # and asking git for one inside a directory that does not exist raises.
-            trip = breaker.trip_for(repo.url)
-            if trip is not None:
-                return skipped_report(repo_config, trip, repo.url)
-            cloned, err = repo.clone_into_existing() if occupied else repo.clone()
-            if cloned:
-                breaker.record_success(repo.url)
+            err = ''
+
+            def clone() -> GitFailure | None:
+                nonlocal err
+                cloned, err = repo.clone_into_existing() if occupied else repo.clone()
+                if cloned:
+                    return None
+                # A refusal made before git ran records no failure. Its empty stderr names no
+                # cause, so the breaker leaves the host as it was.
+                return repo.failures[-1] if repo.failures else GitFailure(argv=('clone',), returncode=1, stderr='')
+
+            outcome = breaker.contact(repo.url, clone)
+            if isinstance(outcome, Trip):
+                return skipped_report(repo_config, outcome, repo.url)
+            if outcome is None:
                 # Which mechanism ran: a clone into an occupied directory can come out dirty on
                 # files that were already there, and a plain one never can.
                 landed = f'cloned into the existing directory at {path}' if occupied else f'cloned to {path}'
                 return lifecycle(Lifecycle.CLONED, landed)
-            if repo.failures:
-                breaker.record_failure(repo.url, repo.failures[-1])
             # Name the URL as well as the error: a wrong url_template or an empty registry
             # owner produces a URL that git rejects for reasons its message alone never
             # explains ('repository not found' reads as a permissions problem).
@@ -682,20 +689,17 @@ def build_repo_report(
             label=label, path=repo_config.path, name=repo_config.name, policy_name=policy_name, error=f'unknown policy {policy_name!r}'
         )
 
-    # Asked before the fetch, so a host that has already refused this run costs nothing further.
-    # Keyed on where this clone really points, which is not always where the registry says.
-    trip = breaker.trip_for(repo.contacted_url)
-    if trip is not None:
-        return skipped_report(repo_config, trip, repo.contacted_url)
-
-    # Before classifying, not after: every branch state is measured against remote-tracking
-    # refs, so a dead fetch invalidates the whole report rather than degrading it. Returning
-    # here is also what refuses execution for this repo — no execute() call is constructed.
-    fetch_failure = refresh_remote(repo, policy, remotes)
-    if fetch_failure is not None:
-        breaker.record_failure(repo.contacted_url, fetch_failure)
+    # The breaker is asked before the fetch, so a host that has already refused this run costs
+    # nothing further. It is keyed on where this clone really points, which is not always where
+    # the registry says. The fetch runs before classifying, not after: every branch state is
+    # measured against remote-tracking refs, so a dead fetch invalidates the whole report rather
+    # than degrading it. Returning here is also what refuses execution for this repo — no
+    # execute() call is constructed.
+    fetched = breaker.contact(repo.contacted_url, lambda: refresh_remote(repo, policy, remotes))
+    if isinstance(fetched, Trip):
+        return skipped_report(repo_config, fetched, repo.contacted_url)
+    if fetched is not None:
         return failed_report(repo, label, repo_config, 'fetch failed — sync state not verified against origin', policy_name)
-    breaker.record_success(repo.contacted_url)
     tree = repo.working_tree()
     try:
         rows = build_branch_rows(repo, policy, tree, apply, fetched=True, yes=yes)

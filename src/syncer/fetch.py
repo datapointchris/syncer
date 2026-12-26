@@ -25,6 +25,7 @@ from functools import partial
 from rich.markup import escape
 
 from syncer.breaker import HostBreaker
+from syncer.breaker import Trip
 from syncer.classify import refresh_remote
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
@@ -122,18 +123,14 @@ def build_fetch_report(
             label=label, path=repo_config.path, name=repo_config.name, policy_name=policy_name, error=f'unknown policy {policy_name!r}'
         )
 
-    trip = breaker.trip_for(repo.contacted_url)
-    if trip is not None:
-        return skipped_report(repo_config, trip, repo.contacted_url)
-
     before = repo.remote_refs()
     if before is None:
         return unfetched(repo, label, repo_config, 'cannot read this repo (git failed)', policy_name)
-    failure = refresh_remote(repo, policy, remotes)
-    if failure is not None:
-        breaker.record_failure(repo.contacted_url, failure)
+    fetched = breaker.contact(repo.contacted_url, lambda: refresh_remote(repo, policy, remotes))
+    if isinstance(fetched, Trip):
+        return skipped_report(repo_config, fetched, repo.contacted_url)
+    if fetched is not None:
         return unfetched(repo, label, repo_config, 'fetch failed', policy_name)
-    breaker.record_success(repo.contacted_url)
     after = repo.remote_refs()
     if after is None:
         return unfetched(repo, label, repo_config, 'fetched, but its refs could not be read (git failed)', policy_name)

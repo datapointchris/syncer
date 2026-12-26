@@ -512,7 +512,9 @@ call: with it in the environment, `git remote` lists an origin in a repo that ha
 `NOT_FOUND` never trips, because it is what a private repo you cannot see reports. The key is
 `(host, ssh-or-https)`, since an ssh key and an https token on one host fail independently. A
 host that has answered successfully is never closed. In-flight calls cannot be stopped, so the
-damage is bounded at `jobs` rather than at the registry size.
+damage is bounded at `jobs` rather than at the registry size. Every clone and fetch goes through
+`HostBreaker.contact`, which asks before the call and records the answer after it, so no caller
+wires the two by hand.
 
 Skipped repos are `RepoBranchReport.skipped` (a `Trip`). They carry **zero rows**, count as
 `unverified`, and are **never rendered one per repo, `-v` included**. They fold into the failure

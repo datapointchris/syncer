@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from syncer.diagnose import Cause
@@ -121,3 +122,20 @@ class HostBreaker:
             if cause in FLAKY_CAUSES and count >= self._flaky_threshold:
                 return Trip(host=host, cause=cause)
         return None
+
+    def contact(self, url: str, attempt: Callable[[], GitFailure | None]) -> Trip | GitFailure | None:
+        """Run `attempt` against this host unless it is closed, and record what the host said.
+
+        The one door every remote contact goes through, so no caller can ask a closed host or
+        forget to record the answer. Returns the Trip without calling `attempt` when the host is
+        closed, else `attempt`'s own result: None for success, or the failure it reported.
+        """
+        trip = self.trip_for(url)
+        if trip is not None:
+            return trip
+        failure = attempt()
+        if failure is None:
+            self.record_success(url)
+        else:
+            self.record_failure(url, failure)
+        return failure
