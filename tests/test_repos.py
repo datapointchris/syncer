@@ -213,42 +213,6 @@ class TestRepo:
         branch = repo.default_branch
         assert branch in ('main', 'master')
 
-    def test_unpushed_commits_with_remote(self, git_repo_with_remote):
-        (git_repo_with_remote / 'new.txt').write_text('new\n')
-        git(git_repo_with_remote, 'add', '.')
-        git(git_repo_with_remote, 'commit', '-m', 'new commit')
-        repo = make_repo(git_repo_with_remote)
-        assert repo.unpushed_commits == 1
-
-    def test_behind_remote(self, tmp_path):
-        """Create a repo that is behind its remote."""
-        bare = tmp_path / 'remote' / 'repo.git'
-        bare.mkdir(parents=True)
-        subprocess.run(['git', 'init', '--bare', str(bare)], capture_output=True)
-
-        repo_path = tmp_path / 'repo'
-        subprocess.run(['git', 'clone', str(bare), str(repo_path)], capture_output=True)
-        git(repo_path, 'config', 'user.email', 'test@test.com')
-        git(repo_path, 'config', 'user.name', 'Test')
-        (repo_path / 'README.md').write_text('# Test\n')
-        git(repo_path, 'add', '.')
-        git(repo_path, 'commit', '-m', 'init')
-        git(repo_path, 'push')
-
-        # Push from a second clone to get the repo behind
-        second = tmp_path / 'second'
-        subprocess.run(['git', 'clone', str(bare), str(second)], capture_output=True)
-        git(second, 'config', 'user.email', 'test@test.com')
-        git(second, 'config', 'user.name', 'Test')
-        (second / 'update.txt').write_text('update\n')
-        git(second, 'add', '.')
-        git(second, 'commit', '-m', 'remote update')
-        git(second, 'push')
-
-        git(repo_path, 'fetch')
-        repo = make_repo(repo_path)
-        assert repo.behind_remote == 1
-
 
 class TestGitStats:
     def test_total_commits(self, git_repo):

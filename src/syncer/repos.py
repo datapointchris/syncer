@@ -601,46 +601,6 @@ class Repo:
         return self.is_merged_into(branch, target) or self.is_patch_applied_in(branch, target)
 
     @property
-    def unpushed_commits(self) -> int:
-        branch = self.default_branch
-        if not branch:
-            return 0
-        result = self._git('rev-list', f'origin/{branch}..{branch}', '--count')
-        if result.returncode != 0:
-            return 0
-        return int(result.stdout.strip())
-
-    @property
-    def behind_remote(self) -> int:
-        branch = self.default_branch
-        if not branch:
-            return 0
-        result = self._git('rev-list', f'{branch}..origin/{branch}', '--count')
-        if result.returncode != 0:
-            return 0
-        return int(result.stdout.strip())
-
-    @property
-    def unpushed_commit_lines(self) -> list[str]:
-        branch = self.default_branch
-        if not branch:
-            return []
-        result = self._git('log', '--oneline', f'origin/{branch}..{branch}')
-        if result.returncode != 0:
-            return []
-        return [line for line in result.stdout.strip().splitlines() if line]
-
-    @property
-    def behind_commit_lines(self) -> list[str]:
-        branch = self.default_branch
-        if not branch:
-            return []
-        result = self._git('log', '--oneline', f'{branch}..origin/{branch}')
-        if result.returncode != 0:
-            return []
-        return [line for line in result.stdout.strip().splitlines() if line]
-
-    @property
     def stash_count(self) -> int:
         result = self._git('stash', 'list')
         if not result.stdout.strip():
