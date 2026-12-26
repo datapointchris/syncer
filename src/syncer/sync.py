@@ -12,6 +12,7 @@ import datetime as dt
 import time
 from collections import Counter
 from pathlib import Path
+from typing import get_args
 
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
@@ -52,6 +53,22 @@ ISSUE_STATUSES = {'issues'} | {doc.status for doc in LIFECYCLE_DOCS.values() if 
 # Counted apart from ISSUE_STATUSES: these are runs where syncer could not find out, which is
 # a different thing from finding out that a repo needs attention.
 FAILED_STATUSES = {'unverified'} | {doc.status for doc in LIFECYCLE_DOCS.values() if doc.unverified}
+
+
+def counter_for(status: str) -> str:
+    """The RunSummary field a repo with this status adds to."""
+    if status in ISSUE_STATUSES:
+        return 'issues'
+    if status in FAILED_STATUSES:
+        return 'failed'
+    if status in RunSummary.model_fields:
+        return status
+    raise ValueError(f'run status {status!r} adds to no RunSummary counter')
+
+
+# Every RepoStatus member, mapped once. Built at import, so a status added to the vocabulary with
+# no counter fails here instead of dropping out of every run's counts.
+STATUS_COUNTER = {status: counter_for(status) for status in get_args(RepoStatus)}
 
 
 def operation_status(report: RepoBranchReport) -> RepoStatus:
@@ -131,20 +148,8 @@ def snapshot(report: RepoBranchReport) -> RepoSnapshot:
 
 
 def run_summary(snapshots: list[RepoSnapshot]) -> RunSummary:
-    counts = Counter(snap.status for snap in snapshots)
-    issues = sum(count for status, count in counts.items() if status in ISSUE_STATUSES)
-    return RunSummary(
-        total=len(snapshots),
-        synced=counts['synced'],
-        cloned=counts['cloned'],
-        pulled=counts['pulled'],
-        pushed=counts['pushed'],
-        pull_pushed=counts['pull_pushed'],
-        pending=counts['pending'],
-        issues=issues,
-        failed=sum(count for status, count in counts.items() if status in FAILED_STATUSES),
-        duration_ms=0,
-    )
+    counts = Counter(STATUS_COUNTER[snap.status] for snap in snapshots)
+    return RunSummary(total=len(snapshots), duration_ms=0, **{counter: counts[counter] for counter in set(STATUS_COUNTER.values())})
 
 
 def print_summary_line(summary: RunSummary) -> None:

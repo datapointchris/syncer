@@ -19,8 +19,7 @@ from syncer.report import RepoBranchReport
 from syncer.report import attention_tally
 from syncer.report import gather_reports
 from syncer.repos import GitFailure
-from syncer.sync import FAILED_STATUSES
-from syncer.sync import ISSUE_STATUSES
+from syncer.sync import STATUS_COUNTER
 from syncer.sync import operation_status
 from syncer.sync import repo_status
 from syncer.sync import run_sync
@@ -248,18 +247,12 @@ class TestTheDefaultRunShowsOnlyWhatNeedsSomething:
 
 
 def summary_tally(status: str) -> Tally | None:
-    """Which counter the summary line prints a repo under, read from sync.py's own status sets.
+    """Which counter the summary line prints a repo under, read from sync.py's own status mapping.
 
-    Joined on the sets rather than on the printed words: a test that matches an English sentence
+    Joined on the mapping rather than on the printed words: a test that matches an English sentence
     fails whenever someone rewrites it, which teaches you to loosen the assertion.
     """
-    if status == 'pending':
-        return Tally.TO_SYNC
-    if status in ISSUE_STATUSES:
-        return Tally.NEEDS_YOU
-    if status in FAILED_STATUSES:
-        return Tally.UNVERIFIED
-    return None
+    return {'pending': Tally.TO_SYNC, 'issues': Tally.NEEDS_YOU, 'failed': Tally.UNVERIFIED}.get(STATUS_COUNTER[status])
 
 
 class TestTheLiveTallyAndTheSummaryLineAgree:
