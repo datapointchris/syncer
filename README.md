@@ -70,7 +70,7 @@ The repo-level view and `--per-branch` share the same policy engine and concurre
 | `2` | usage error — an unknown flag or argument |
 | `130` | interrupted with Ctrl-C — nothing was reported and no run was recorded |
 
-**A repo that is `ahead` exits 0.** That is the normal state of a machine somebody works on, and an exit code that is non-zero every day is one nobody can automate against. `1` means something is genuinely wrong: a clone that failed, a repo whose state could not be verified, an action that was refused at write time.
+**A repo that is `ahead` exits 0.** That is the normal state of a machine somebody works on, and an exit code that is non-zero every day is one nobody can automate against. `1` means something is genuinely wrong: a clone that failed, a repo whose state could not be verified, or an action refused for a reason found only at write time, such as a merge conflict. A refusal that `check` already shows as `would refuse`, such as a dirty tree or a protected branch, exits 0: it is the guard working as configured.
 
 `--json` on either verb writes the whole run to **stdout** as JSON with nothing else mixed in — the report, the per-repo detail, and the grouped failure causes with git's own stderr. The default view's JSON is built from the same snapshots the event stream records, so it cannot disagree with `syncer stats` about what happened. `--per-branch --json` gives one row for each branch that the text view covers, and records no run.
 
