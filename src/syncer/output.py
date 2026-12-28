@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 from collections.abc import Callable
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -33,6 +34,24 @@ if TYPE_CHECKING:
 # number or a path, which turns a report of branch names and commit counts into confetti.
 console = Console(highlight=False)
 err_console = Console(stderr=True, highlight=False)
+
+# OSC up to its BEL or ST, CSI to its final byte, any other ESC sequence, then each C0 or C1 byte
+# but newline and tab. Rich drops only BEL, BS, VT, FF and CR, so git's stderr, a branch name or a
+# remote's message printed as it arrived could set the clipboard, retitle the window or hide the
+# lines around it.
+CONTROL_SEQUENCE = re.compile(
+    r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]'
+)
+
+
+def strip_control_sequences(text: str) -> str:
+    """Text syncer did not write, with nothing left in it that a terminal would act on."""
+    return CONTROL_SEQUENCE.sub('', text)
+
+
+def literal_markup(value: object) -> str:
+    """Git's or a remote's text as Rich markup that prints it as plain characters."""
+    return escape(strip_control_sequences(str(value)))
 
 
 # Nerd font icons

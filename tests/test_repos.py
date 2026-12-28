@@ -20,6 +20,7 @@ from syncer.output import ICON_WARN
 from syncer.output import LINE_WIDTH
 from syncer.output import SUMMARY_SEPARATOR
 from syncer.output import display_width
+from syncer.output import literal_markup
 from syncer.output import status_line
 from syncer.output import summary_bar_lines
 from syncer.policy import STANDARD_POLICY
@@ -180,6 +181,13 @@ class TestSummaryBar:
         for line in lines:
             counters_shown.extend(line.split(SUMMARY_SEPARATOR))
         assert counters_shown == [Text.from_markup(c).plain for c in self.COUNTERS]
+
+
+def test_git_text_reaches_the_terminal_as_plain_characters():
+    """OSC 52 sets the clipboard, OSC 0 the window title, and a CSI can clear or forge lines."""
+    text = 'a\x1b]52;c;cHduZWQ=\x07b\x1b]0;title\x1b\\c\x1b[2J\x1b[31md\x9b1Ae\x1b(Bf\x07\r\x00\x85\tg [bold]h\ni'
+
+    assert Text.from_markup(literal_markup(text)).plain == 'abcdef\tg [bold]h\ni'
 
 
 class TestRepo:

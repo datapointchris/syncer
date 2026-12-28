@@ -22,8 +22,6 @@ import time
 from collections import Counter
 from functools import partial
 
-from rich.markup import escape
-
 from syncer.breaker import HostBreaker
 from syncer.breaker import Trip
 from syncer.classify import refresh_remote
@@ -39,6 +37,7 @@ from syncer.output import ICON_PULL
 from syncer.output import ICON_WARN
 from syncer.output import console
 from syncer.output import emit_json
+from syncer.output import literal_markup
 from syncer.output import print_summary_bar
 from syncer.policy import Policy
 from syncer.report import DEFAULT_JITTER_SECONDS
@@ -187,7 +186,7 @@ def render_fetch_report(report: RepoBranchReport) -> None:
         render_report(report, apply=False)
         return
     if report.ref_moves:
-        console.print(f'[cyan]{ICON_PULL}  {report.label} — {escape(describe_moves(report.ref_moves))}[/cyan]', soft_wrap=True)
+        console.print(f'[cyan]{ICON_PULL}  {report.label} — {literal_markup(describe_moves(report.ref_moves))}[/cyan]', soft_wrap=True)
     else:
         console.print(f'[green]{ICON_OK}  {report.label} — current[/green]')
     render_tag_findings(report)

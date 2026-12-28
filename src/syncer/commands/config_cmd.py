@@ -65,6 +65,10 @@ config_app = typer.Typer(
 
 FILES = ('config', 'registry')
 
+# What `config edit` opens when neither $VISUAL nor $EDITOR names a program. vi is the editor a
+# Unix system can be expected to have.
+DEFAULT_EDITOR = 'vi'
+
 
 def requested_files(which: str | None) -> tuple[str, ...]:
     """The files a command was asked about. Naming none means both, matching `config path`."""
@@ -400,7 +404,7 @@ def config_edit(
         typer.Option('--repos-file', '-c', help='Edit a different registry'),
     ] = None,
 ) -> None:
-    """Open the tool config or the repo registry in your editor ($VISUAL, then $EDITOR).
+    """Open the tool config or the repo registry in your editor ($VISUAL, then $EDITOR, then vi).
 
     Takes the same `config`/`registry` positional as `init` and `example`. The file a new machine
     needs edited is the registry, because naming your repos is the one step nothing else can do
@@ -423,10 +427,8 @@ def config_edit(
         if not target.exists():
             hint(f'no config found — created a starter config at {init_tool_config()}')
 
-    editor = os.environ.get('VISUAL') or os.environ.get('EDITOR')
-    if not editor:
-        error('no editor configured — set $VISUAL or $EDITOR')
-        raise typer.Exit(1)
+    # A blank variable names no program, so it is skipped as if unset.
+    editor = os.environ.get('VISUAL', '').strip() or os.environ.get('EDITOR', '').strip() or DEFAULT_EDITOR
 
     # $EDITOR may carry arguments ("code --wait", "emacsclient -nw"), so split it and resolve the
     # binary to a full path — this keeps the user's full intent and satisfies bandit's

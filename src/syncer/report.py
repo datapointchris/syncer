@@ -40,8 +40,6 @@ from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
-from rich.markup import escape
-
 from syncer.breaker import HostBreaker
 from syncer.breaker import Trip
 from syncer.classify import ClassifyError
@@ -83,6 +81,7 @@ from syncer.output import emit_json
 from syncer.output import err_console
 from syncer.output import error
 from syncer.output import hint
+from syncer.output import literal_markup
 from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
@@ -416,7 +415,8 @@ def outcome_suffix(outcome: Outcome) -> str:
     color = OUTCOME_COLOR.get(outcome.status, 'blue')
     text = f'{outcome.action.value}: {outcome.status}'
     if outcome.message:
-        text += f' ({outcome.message})'
+        # The message of a failed action is git's own stderr, and a refusal can quote paths.
+        text += f' ({literal_markup(outcome.message)})'
     return f'[{color}]→ {text}[/{color}]'
 
 
@@ -1022,7 +1022,7 @@ def render_failure_summary(reports: list[RepoBranchReport]) -> None:
             # Every word kept — the cause is a summary and summaries lose things — but blank
             # lines dropped, since git's footer leaves a gap in the middle of the block.
             if line.strip():
-                hint(f'    {escape(line)}')
+                hint(f'    {literal_markup(line)}')
         for line in group.hints:
             hint(f'  → {line}')
         err_console.print()
@@ -1066,13 +1066,14 @@ def render_remedy(remedy: Remedy) -> None:
     keep every row and lose the line telling you what to do about it, and the two would interleave
     on the terminal besides.
 
-    soft_wrap because a command that wrapped is one that cannot be double-clicked, and escape()
-    because a branch name may legally contain the square brackets Rich reads as a style tag.
+    soft_wrap because a command that wrapped is one that cannot be double-clicked, and
+    literal_markup() because a branch name may legally contain the square brackets Rich reads as a
+    style tag.
     """
     for command in remedy.commands:
-        console.print(f'      [cyan]$ {escape(shorten_home(command))}[/cyan]', soft_wrap=True)
+        console.print(f'      [cyan]$ {literal_markup(shorten_home(command))}[/cyan]', soft_wrap=True)
     for note in remedy.notes:
-        console.print(f'      [blue]{escape(shorten_home(note))}[/blue]', soft_wrap=True)
+        console.print(f'      [blue]{literal_markup(shorten_home(note))}[/blue]', soft_wrap=True)
 
 
 def render_report(report: RepoBranchReport, apply: bool) -> None:
@@ -1080,22 +1081,22 @@ def render_report(report: RepoBranchReport, apply: bool) -> None:
         doc = LIFECYCLE_DOCS[report.lifecycle]
         console.print(f'[{doc.color}]{doc.icon}  {report.label} — {doc.text}[/{doc.color}]')
         for line in report.lifecycle_detail.splitlines() if report.lifecycle_detail else []:
-            # escape(): the detail can carry raw git stderr, and Rich would swallow anything in
-            # square brackets as a style tag. soft_wrap: Rich's own wrapping breaks mid-URL and
+            # literal_markup(): the detail can carry raw git stderr, with escape sequences a
+            # terminal would act on and square brackets Rich would read as a style tag. soft_wrap: Rich's own wrapping breaks mid-URL and
             # drops the indent on the continuation, and a URL you cannot copy is the half of the
             # diagnosis that matters.
-            console.print(f'    {escape(line)}', soft_wrap=True)
+            console.print(f'    {literal_markup(line)}', soft_wrap=True)
         console.print()
         return
     if report.error:
         console.print(f'[red]{ICON_ERR}  {report.label} — {report.error}[/red]')
         for line in report.error_detail.splitlines() if report.error_detail else []:
-            console.print(f'    {escape(line)}', soft_wrap=True)
+            console.print(f'    {literal_markup(line)}', soft_wrap=True)
         if report.origin_mismatch:
             # Printed here too: a repo pointing at a host you have no credential for fails
             # exactly like a network problem, and this is the line that tells them apart.
-            console.print(f'    [yellow]origin is {escape(report.origin_mismatch)}[/yellow]', soft_wrap=True)
-            console.print(f'    [yellow]registry expects {escape(report.expected_url)}[/yellow]', soft_wrap=True)
+            console.print(f'    [yellow]origin is {literal_markup(report.origin_mismatch)}[/yellow]', soft_wrap=True)
+            console.print(f'    [yellow]registry expects {literal_markup(report.expected_url)}[/yellow]', soft_wrap=True)
         console.print()
         return
     mode = 'apply' if apply else 'report-only'
@@ -1103,9 +1104,9 @@ def render_report(report: RepoBranchReport, apply: bool) -> None:
     if report.origin_mismatch:
         # soft_wrap: both lines are URLs, and the point of the check is to hand you two you can
         # compare and copy. Rich's own wrapping breaks them mid-path.
-        console.print(f'  [yellow]{ICON_WARN}  origin is {escape(report.origin_mismatch)}[/yellow]', soft_wrap=True)
+        console.print(f'  [yellow]{ICON_WARN}  origin is {literal_markup(report.origin_mismatch)}[/yellow]', soft_wrap=True)
         console.print(
-            f'    [yellow]registry expects {escape(report.expected_url)} (fix the remote or repos.json by hand)[/yellow]',
+            f'    [yellow]registry expects {literal_markup(report.expected_url)} (fix the remote or repos.json by hand)[/yellow]',
             soft_wrap=True,
         )
     render_row = apply_line if apply else branch_line
@@ -1122,11 +1123,11 @@ def render_report(report: RepoBranchReport, apply: bool) -> None:
 def render_tag_findings(report: RepoBranchReport) -> None:
     """What the tag fetch refused, under the repo's own line."""
     for tag in report.moved_tags:
-        console.print(f'  [blue]{ICON_DOT}  tag {escape(tag)} — origin moved it, and syncer never overwrites a local tag[/blue]')
+        console.print(f'  [blue]{ICON_DOT}  tag {literal_markup(tag)} — origin moved it, and syncer never overwrites a local tag[/blue]')
     if report.tag_fetch_error:
         console.print(f'  [blue]{ICON_DOT}  tags not fetched[/blue]')
         for line in report.tag_fetch_error.splitlines():
-            console.print(f'    {escape(line)}', soft_wrap=True)
+            console.print(f'    {literal_markup(line)}', soft_wrap=True)
 
 
 def note_no_repo_covered(config: SyncerConfig) -> None:

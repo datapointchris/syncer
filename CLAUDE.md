@@ -487,8 +487,8 @@ ruff's `TID251` refuses `subprocess.run`, `Popen`, `call`, `check_call`, `check_
 `os.system` anywhere else. `pyproject.toml` names each allowed file:
 
 - `repos.py`, the door itself.
-- `commands/config_cmd.py`, the one exception. `config edit` runs `$VISUAL`/`$EDITOR` in the
-  foreground, and a terminal editor needs the terminal that `run_command` captures.
+- `commands/config_cmd.py`, the one exception. `config edit` runs `$VISUAL`, `$EDITOR` or `vi` in
+  the foreground, and a terminal editor needs the terminal that `run_command` captures.
 - The test files that build git fixtures, or run git beside syncer to check what it did.
 
 **`GIT_TERMINAL_PROMPT=0` disables git's own terminal prompt and nothing else.** An askpass

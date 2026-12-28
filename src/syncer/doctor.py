@@ -27,8 +27,6 @@ from dataclasses import field
 from enum import StrEnum
 from pathlib import Path
 
-from rich.markup import escape
-
 from syncer.config import STATE_DIR
 from syncer.config import TEMPLATE_REGISTRY
 from syncer.config import TOOL_CONFIG_PATH
@@ -53,6 +51,7 @@ from syncer.output import ICON_WARN
 from syncer.output import err_console
 from syncer.output import error
 from syncer.output import hint
+from syncer.output import literal_markup
 from syncer.output import success
 from syncer.repos import MIN_GIT_VERSION
 from syncer.repos import GitFailure
@@ -386,11 +385,11 @@ def render_doctor(checks: list[Check]) -> None:
     """Print the report. Goes to stderr — a diagnostic is not data anyone pipes into jq."""
     for check in checks:
         icon, color = MARK[check.status]
-        err_console.print(f'[{color}]{icon}  {check.name:9}[/{color}] {escape(check.summary)}', soft_wrap=True)
+        err_console.print(f'[{color}]{icon}  {check.name:9}[/{color}] {literal_markup(check.summary)}', soft_wrap=True)
         for line in check.detail:
-            hint(f'              {escape(line)}')
+            hint(f'              {literal_markup(line)}')
         for line in check.hints:
-            hint(f'            → {escape(line)}')
+            hint(f'            → {literal_markup(line)}')
     err_console.print()
 
     failed = [check for check in checks if check.status is Status.FAIL]

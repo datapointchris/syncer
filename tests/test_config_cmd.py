@@ -1,4 +1,5 @@
 import json
+import os
 import shlex
 import subprocess
 
@@ -353,6 +354,19 @@ class TestConfigEdit:
 
     def test_unknown_file_is_a_usage_error(self, config_home, fake_editor):
         assert runner.invoke(app, ['config', 'edit', 'nope']).exit_code == 2
+
+    def test_a_blank_visual_and_no_editor_open_vi(self, config_home, tmp_path, monkeypatch):
+        opened = tmp_path / 'opened.txt'
+        bin_dir = tmp_path / 'bin'
+        bin_dir.mkdir()
+        vi = bin_dir / 'vi'
+        vi.write_text(f'#!/bin/sh\necho "$1" > {opened}\n')
+        vi.chmod(0o755)
+        monkeypatch.setenv('PATH', f'{bin_dir}{os.pathsep}{os.environ["PATH"]}')
+        monkeypatch.setenv('VISUAL', '  ')
+        monkeypatch.delenv('EDITOR', raising=False)
+        assert runner.invoke(app, ['config', 'edit']).exit_code == 0
+        assert opened.read_text().strip() == str(config_home / 'config.toml')
 
 
 class TestConfigPath:
