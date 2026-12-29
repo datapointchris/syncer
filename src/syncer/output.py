@@ -13,6 +13,7 @@ repos.py has no business importing rich to run a subprocess.
 
 from __future__ import annotations
 
+import datetime as dt
 import inspect
 import json
 import re
@@ -65,6 +66,15 @@ ICON_MOVE = '\uf0ec'
 ICON_DOT = '\uf444'
 
 LINE_WIDTH = 80
+
+
+def clock_time(moment: dt.datetime) -> str:
+    """A recorded instant as a person reads it: in this machine's zone, with its abbreviation.
+
+    syncer records every instant in UTC, and a bare UTC clock time reads as the reader's own,
+    hours off. The one formatter for a clock time on screen, so every view reads the same way.
+    """
+    return moment.astimezone().strftime('%b %d %H:%M %Z')
 
 
 class Tally(StrEnum):

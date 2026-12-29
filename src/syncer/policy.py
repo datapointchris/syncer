@@ -74,6 +74,22 @@ class Scope(StrEnum):
     ALL = 'all'
 
 
+# The states each scope can never hand decide(), and why. `tracked` selects only branches with an
+# upstream, so none is no_upstream, and neither it nor `default` adds the detached HEAD's row. A
+# rule for one of these states never decides anything under that scope.
+UNREACHABLE_STATES: dict[Scope, frozenset[PrimaryState]] = {
+    Scope.DEFAULT: frozenset({PrimaryState.DETACHED}),
+    Scope.CURRENT: frozenset(),
+    Scope.TRACKED: frozenset({PrimaryState.NO_UPSTREAM, PrimaryState.DETACHED}),
+    Scope.ALL: frozenset(),
+}
+
+
+def rule_is_reachable(key: str, scope: Scope) -> bool:
+    """Whether a `selector:state` rule can ever decide a branch the scope selects."""
+    return PrimaryState(key.rpartition(':')[2]) not in UNREACHABLE_STATES[scope]
+
+
 VALID_STATES = {state.value for state in PrimaryState}
 VALID_ACTIONS = {action.value for action in Action}
 

@@ -98,6 +98,8 @@ class TestPolicyShow:
         assert payload['branch'] == 'main'
         assert payload['rules']['default:ahead'] == 'push'
         assert payload['decisions']['ahead']['default'] == 'push'
+        # scope tracked never selects a branch without an upstream
+        assert payload['unreachable_rules'] == ['*:no_upstream']
 
     def test_observe_decides_nothing_but_report(self, config_home):
         """observe has no rules at all, so every cell is the fallback — worth asserting, since

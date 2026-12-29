@@ -489,6 +489,19 @@ def build_policies(raw_policies: dict[str, Any], bases: dict[str, str] | None = 
 # so a key dropped from that call would silently become "unknown" rather than unread.
 TOOL_CONFIG_KEYS = frozenset({'repos_registry', 'default_policy', 'policies', 'repo_overrides', 'git_timeout_seconds'})
 
+# A top-level key syncer once read, and the key that took its place. A config.toml is written
+# and shipped apart from the syncer that reads it, so a file can carry a spelling this release
+# renamed. Its refusal then names the key to write instead, rather than the whole known set.
+RENAMED_TOOL_CONFIG_KEYS = {'repos_file': 'repos_registry', 'git_timeout': 'git_timeout_seconds'}
+
+
+def unknown_key_problem(key: str) -> str:
+    """The one line refusing a top-level key, naming its replacement where it was renamed."""
+    renamed = RENAMED_TOOL_CONFIG_KEYS.get(key)
+    if renamed:
+        return f'unknown key {key!r}: it was renamed to {renamed!r}'
+    return f'unknown key {key!r}; known: {", ".join(sorted(TOOL_CONFIG_KEYS))}'
+
 
 def parse_tool_config(raw: dict[str, Any]) -> ToolConfig:
     """Build a ToolConfig from parsed TOML, injecting each policy's name from its table key.
@@ -505,8 +518,7 @@ def parse_tool_config(raw: dict[str, Any]) -> ToolConfig:
     """
     unknown = sorted(set(raw) - TOOL_CONFIG_KEYS)
     if unknown:
-        known = ', '.join(sorted(TOOL_CONFIG_KEYS))
-        raise ConfigError([f'unknown key {key!r}; known: {known}' for key in unknown])
+        raise ConfigError([unknown_key_problem(key) for key in unknown])
 
     bases: dict[str, str] = {}
     policies = build_policies(raw.get('policies', {}), bases)

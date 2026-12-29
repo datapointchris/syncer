@@ -34,6 +34,7 @@ from syncer.policy import deciding_selector
 from syncer.policy import decision_label
 from syncer.policy import matching_protection
 from syncer.policy import rule_action
+from syncer.policy import rule_is_reachable
 
 policy_app = typer.Typer(
     no_args_is_help=True,
@@ -405,6 +406,7 @@ def policy_show(
             policy_summary(policy)
             | {
                 'rules': policy.rules,
+                'unreachable_rules': sorted(key for key in policy.rules if not rule_is_reachable(key, policy.scope)),
                 'branch': branch,
                 'decisions': matrix,
                 'protected_by': protected_by,
@@ -443,6 +445,8 @@ def policy_show(
                 origin = f'overrides {base.name} ({base.rules[key]})'
             else:
                 origin = f'from {base.name}'
+            if not rule_is_reachable(key, policy.scope):
+                origin = ' '.join(part for part in (origin, f'(unreachable: scope {policy.scope.value})') if part)
             rules.add_row(f'  {key}', policy.rules[key], origin)
         console.print('[bold]rules[/bold]')
         console.print(rules)

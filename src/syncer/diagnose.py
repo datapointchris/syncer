@@ -138,9 +138,13 @@ def hint_lines(cause: Cause | None, url: str) -> list[str]:
     named_host = host or 'the remote'
 
     if cause is Cause.HOST_KEY:
+        # No command here writes known_hosts. A key fetched over the connection ssh just doubted
+        # is whatever answered it, and for a changed key that may be someone in between.
         return [
             f'{BATCH_MODE_NOTE} — an unknown host key fails rather than prompting.',
-            f'trust it once, after checking the fingerprint: ssh-keyscan {named_host} >> ~/.ssh/known_hosts',
+            f"ssh refused the host key {named_host} offered; git's words above say whether it was unknown or changed.",
+            f"before trusting it, compare its fingerprint with the one {named_host}'s owner publishes —"
+            ' a changed key that does not match means someone is in between.',
         ]
     if cause is Cause.AUTH:
         lines = [f'{BATCH_MODE_NOTE}, so run the same command by hand to see what it asks for.']

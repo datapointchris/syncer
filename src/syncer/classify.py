@@ -113,6 +113,23 @@ def branches_in_scope(
     return [tracked.short_name for tracked in tracking.values()]
 
 
+def tracking_for(repo: Repo, scope: Scope) -> dict[str, BranchTracking] | None:
+    """Every local branch against its upstream, read only for the scopes that cover many branches."""
+    return read_tracking(repo) if scope in (Scope.TRACKED, Scope.ALL) else None
+
+
+def branches_out_of_scope(scope: Scope, tracking: dict[str, BranchTracking] | None) -> list[str] | None:
+    """The local branches a scope leaves unclassified, or None where no branch list was read.
+
+    A report of the classified branches alone reads as the whole repo, so a local-only branch
+    holding unpushed commits under scope `tracked` would pass as synced with nothing said.
+    """
+    if tracking is None:
+        return None
+    selected = set(branches_in_scope(scope, None, '', False, tracking))
+    return sorted(branch for branch in tracking if branch not in selected)
+
+
 def refresh_remote(repo: Repo, policy: Policy, remotes: list[str] | None = None) -> GitFailure | None:
     """Run the read-side remediation, returning the fetch's failure if it had one.
 
@@ -145,11 +162,18 @@ def refresh_remote(repo: Repo, policy: Policy, remotes: list[str] | None = None)
     return None
 
 
-def classify_repo(repo: Repo, policy: Policy, tree: WorkingTree | None = None, *, fetched: bool = False) -> list[BranchState]:
+def classify_repo(
+    repo: Repo,
+    policy: Policy,
+    tree: WorkingTree | None = None,
+    *,
+    fetched: bool = False,
+    tracking: dict[str, BranchTracking] | None = None,
+) -> list[BranchState]:
     """Classify every branch the policy's scope selects, after prune + set-head.
 
-    `fetched=True` when the caller already ran refresh_remote and checked its result. `tree` is
-    what the caller already read of the working tree, and is read here when it has not.
+    `fetched=True` when the caller already ran refresh_remote and checked its result. `tree` and
+    `tracking` are what the caller already read, and each is read here when it has not.
     """
     if not fetched:
         refresh_remote(repo, policy)
@@ -160,7 +184,7 @@ def classify_repo(repo: Repo, policy: Policy, tree: WorkingTree | None = None, *
     tree = tree or repo.working_tree()
     dirty_current = tree.dirty
     stashed = tree.stashes > 0
-    tracking = read_tracking(repo) if policy.scope in (Scope.TRACKED, Scope.ALL) else None
+    tracking = tracking if tracking is not None else tracking_for(repo, policy.scope)
 
     states = [
         classify_branch(

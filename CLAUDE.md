@@ -157,8 +157,14 @@ restored before anything is cloned. `Repo.clone_into_existing` builds the repo a
 there: `init`, `remote add`, `fetch`, then `checkout` of the remote's default. The mechanism is
 chosen because **checkout will not write over a file already present, and aborts whole rather
 than file by file**, even when the content is identical. So no path in the resulting index
-predates the checkout, and removing the `.git` a refusal built cannot orphan a file. Nothing else
+predates the checkout, and removing the git dir a refusal built cannot orphan a file. Nothing else
 is ever deleted.
+
+- **The git dir is built at `ADOPT_STAGE` and renamed onto `.git` only after the checkout.**
+  `path_state` reads any `.git` directory as a clone. One built in place and left by a killed run
+  would hold no branch, so scope `tracked` would classify nothing and report it synced on every
+  later run. Until the rename the path reads as `NO_REPO`. The next adoption renames a stage whose
+  HEAD is born, since its checkout finished, and starts over from any other.
 
 - **A file the repo neither tracks nor ignores is kept, and the fresh clone is dirty.** Requiring
   a clean tree was the alternative, and it is the only design that would delete a user's file.

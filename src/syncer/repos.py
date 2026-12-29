@@ -23,6 +23,10 @@ GIT_TIMEOUT_SECONDS = 120
 # the configured timeout rather than a constant, so raising git_timeout_seconds for a slow network
 # raises the clone ceiling too — which is what config.toml and the README always claimed.
 CLONE_TIMEOUT_MULTIPLIER = 5
+# Where clone_into_existing builds a repo's git dir, inside the directory it adopts, until the
+# checkout has succeeded. Inside rather than beside it, so the closing rename onto `.git` stays on
+# one filesystem and is a single step.
+ADOPT_STAGE = '.syncer-adopt.git'
 # Exit code for a timeout, matching the shell's convention for a command killed by `timeout`.
 TIMEOUT_RETURNCODE = 124
 # Exit code for a call syncer itself killed, matching the shell's convention for SIGINT. Recorded
@@ -855,7 +859,12 @@ class Repo:
         + checkout instead. Checkout is what keeps the guarantee that refusal was standing in
         for: it will not write over a file already there, not even one whose content is
         identical, and it aborts whole rather than file by file. Nothing here deletes — the only
-        thing removed is the `.git` a failed attempt built.
+        thing removed is the staged git dir a failed attempt built.
+
+        The git dir is built at ADOPT_STAGE and renamed onto `.git` only once the checkout has
+        succeeded. Every reader takes a `.git` directory for a finished clone, so one built in
+        place and left by a run killed partway would read as a repo with no branches, and so as
+        synced, on every run after. Until the rename the path still reads as holding no repo.
         """
         git_dir = self.path / '.git'
         if git_dir.exists():
@@ -863,41 +872,60 @@ class Repo:
             # `git init` there succeeds and reinitializes the repo that owns it through the
             # gitdir link, after which remote add and checkout would run against that repo.
             return False, f'{git_dir} already exists'
+        stage = self.path / ADOPT_STAGE
+        if stage.exists():
+            # Left by a run that stopped partway. A born HEAD means its checkout finished, since
+            # git moves HEAD only after the tree is written, so the rename alone completes it.
+            if self._staged('rev-parse', '--verify', '--quiet', 'HEAD', probe=True).returncode == 0:
+                return self._finish_adoption(stage)
+            shutil.rmtree(stage, ignore_errors=True)
         ok, err = self._adopt_directory()
         if ok:
-            return True, ''
-        if git_dir.exists():
-            shutil.rmtree(git_dir, ignore_errors=True)
-        if git_dir.exists():
-            # Named because syncer made it: a half-adopted directory reads as a repo next run,
-            # and every branch under it would be classified against refs nothing fetched.
-            return False, f'{err}\ncould not remove the partial clone at {git_dir}'
+            return self._finish_adoption(stage)
+        shutil.rmtree(stage, ignore_errors=True)
+        if stage.exists():
+            return False, f'{err}\ncould not remove the partial clone at {stage}'
         return False, err
 
+    def _staged(self, *args: str, probe: bool = False, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+        """Run git against the git dir clone_into_existing is building, with the path as its tree."""
+        stage = self.path / ADOPT_STAGE
+        return self._git('--git-dir', str(stage), '--work-tree', str(self.path), *args, probe=probe, timeout=timeout)
+
     def _adopt_directory(self) -> tuple[bool, str]:
-        """The steps of clone_into_existing, so one caller owns removing .git on every failure."""
-        # `--` before each registry value, as clone() has it, so neither can become an option.
-        argv = ('init', '--quiet', '--', str(self.path))
-        init = run_command(['git', *argv], timeout=self.timeout)
+        """The steps of clone_into_existing, all against the staged git dir."""
+        init = self._staged('init', '--quiet')
         if init.returncode != 0:
-            self.failures.append(GitFailure(argv=argv, returncode=init.returncode, stderr=init.stderr.strip()))
             return False, init.stderr.strip()
-        added = self._git('remote', 'add', '--', 'origin', self.url)
+        # `--` before the registry value, as clone() has it, so it cannot become an option.
+        added = self._staged('remote', 'add', '--', 'origin', self.url)
         if added.returncode != 0:
             return False, added.stderr.strip()
         # A first fetch downloads what a clone downloads, so it gets a clone's ceiling.
-        fetched = self._git('fetch', '--quiet', 'origin', timeout=self.timeout * CLONE_TIMEOUT_MULTIPLIER)
+        fetched = self._staged('fetch', '--quiet', 'origin', timeout=self.timeout * CLONE_TIMEOUT_MULTIPLIER)
         if fetched.returncode != 0:
             return False, fetched.stderr.strip()
-        self.set_head_auto()
-        branch = self.default_branch
-        if branch is None:
+        self._staged('remote', 'set-head', 'origin', '--auto')
+        head = self._staged('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', probe=True)
+        branch = head.stdout.strip().removeprefix('origin/')
+        if head.returncode != 0 or not branch:
             return False, f'fetched {self.url} but could not read which branch is its default'
         # HEAD is unborn, so this creates the branch from origin/<branch>, sets it tracking and
         # populates the tree — and refuses the whole checkout if any tracked path is occupied.
-        checkout = self._git('checkout', branch)
+        checkout = self._staged('checkout', '--quiet', branch)
         if checkout.returncode != 0:
             return False, checkout.stderr.strip()
+        return True, ''
+
+    def _finish_adoption(self, stage: Path) -> tuple[bool, str]:
+        """Move the staged git dir onto `.git` in one rename, which is what makes the clone exist."""
+        # A git dir named with --work-tree can record that tree's absolute path, which would pin
+        # the finished clone to where it was adopted. As `.git`, git finds the tree on its own.
+        self._staged('config', '--unset', 'core.worktree', probe=True)
+        try:
+            stage.rename(self.path / '.git')
+        except OSError as exc:
+            return False, f'could not move the finished clone from {stage} to .git: {exc}'
         return True, ''
 
 

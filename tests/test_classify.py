@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from syncer.classify import branches_out_of_scope
 from syncer.classify import classify_branch
 from syncer.classify import classify_repo
+from syncer.classify import read_tracking
 from syncer.policy import BUILTIN_POLICIES
 from syncer.policy import BranchState
 from syncer.policy import Policy
@@ -160,13 +162,15 @@ class TestClassifyRepoScope:
         branches = {s.branch for s in classify_repo(repo, policy)}
         assert branches == {'main', 'feature/extra'}
 
-    def test_scope_tracked_excludes_untracked_branch(self, cloned_repo):
+    def test_scope_tracked_excludes_untracked_branch_and_names_it(self, cloned_repo):
+        """The report has to say what the scope left out, or the repo reads as synced."""
         git(cloned_repo, 'checkout', '-b', 'feature/local-only')
         git(cloned_repo, 'checkout', 'main')
         repo = make_repo(cloned_repo)
         policy = Policy(name='p', scope=Scope.TRACKED, prune=True)
         branches = {s.branch for s in classify_repo(repo, policy)}
         assert branches == {'main'}  # feature/local-only has no upstream
+        assert branches_out_of_scope(Scope.TRACKED, read_tracking(repo)) == ['feature/local-only']
 
     def test_detached_head_emits_detached_state(self, cloned_repo):
         commit(cloned_repo, 'second.py', 'second')

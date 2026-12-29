@@ -18,6 +18,7 @@ from syncer.output import ICON_MOVE
 from syncer.output import ICON_WARN
 from syncer.output import console
 from syncer.output import status_line
+from syncer.report import origin_fix_lines
 from syncer.report import screen_label
 from syncer.repos import PathState
 from syncer.repos import find_repo_in_search_paths
@@ -121,7 +122,7 @@ def render_registry_issue(issue: RegistryIssue) -> None:
     match issue.kind:
         case IssueKind.PATH_MISMATCH:
             console.print(status_line(ICON_MOVE, issue.label, 'path mismatch', 'yellow'))
-            console.print(f'    found at {issue.found_path} (update repos.json manually)')
+            console.print(f'    found at {issue.found_path} — record that path: syncer config edit registry')
         case IssueKind.MISSING:
             console.print(status_line(ICON_WARN, issue.label, 'missing', 'yellow'))
             console.print('    not here: syncer apply clones it; to drop it: syncer config edit registry')
@@ -131,7 +132,9 @@ def render_registry_issue(issue: RegistryIssue) -> None:
         case IssueKind.ORIGIN_MISMATCH:
             console.print(status_line(ICON_WARN, issue.label, 'origin mismatch', 'yellow'))
             console.print(f'    origin is {issue.origin}')
-            console.print(f'    registry expects {issue.expected_origin} (fix the remote or repos.json manually)')
+            console.print(f'    registry expects {issue.expected_origin}')
+            for line in origin_fix_lines(issue.path, issue.expected_origin or ''):
+                console.print(f'    {line}')
         case IssueKind.USING_MASTER:
             # None is a question GitHub left unanswered, so it is not printed as "not a fork".
             fork_note = {True: ' (fork)', None: ' (fork unknown)'}.get(issue.is_fork, '')

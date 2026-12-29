@@ -25,8 +25,10 @@ from syncer.output import status_line
 from syncer.output import summary_bar_lines
 from syncer.policy import STANDARD_POLICY
 from syncer.repos import ABORTED_RETURNCODE
+from syncer.repos import ADOPT_STAGE
 from syncer.repos import TIMEOUT_RETURNCODE
 from syncer.repos import GitFailure
+from syncer.repos import PathState
 from syncer.repos import Repo
 from syncer.repos import abort_running_commands
 from syncer.repos import find_repo_in_search_paths
@@ -34,6 +36,7 @@ from syncer.repos import find_untracked_repos
 from syncer.repos import noninteractive_env
 from syncer.repos import normalize_remote_url
 from syncer.repos import origin_mismatch
+from syncer.repos import path_state
 from syncer.repos import reset_abort
 from syncer.repos import run_command
 
@@ -1043,6 +1046,28 @@ class TestCloneIntoExisting:
 
         assert ok is True
         assert repo.current_branch == 'trunk'
+
+    @pytest.mark.parametrize('checked_out', [False, True])
+    def test_a_run_stopped_partway_leaves_no_clone_and_the_next_one_finishes(self, tmp_path, seeded_origin, checked_out):
+        """A run can be killed after any step. Until the git dir is renamed onto .git the path
+        must still read as holding no repo, or every later run classifies a branchless repo as
+        synced. The next adoption then completes it, whether or not the checkout had run."""
+        target = occupied(tmp_path, **{'local.env': 'SECRET\n'})
+        staged = ['git', '--git-dir', str(target / ADOPT_STAGE), '--work-tree', str(target)]
+        steps = [['init', '--quiet'], ['remote', 'add', 'origin', str(seeded_origin)], ['fetch', '--quiet', 'origin']]
+        for step in steps + ([['checkout', '--quiet', 'main']] if checked_out else []):
+            subprocess.run([*staged, *step], cwd=target, capture_output=True, check=True)
+
+        assert path_state(target) is PathState.NO_REPO
+
+        repo = self._repo(target, seeded_origin)
+        assert repo.clone_into_existing() == (True, '')
+        assert path_state(target) is PathState.CLONE
+        assert (target / ADOPT_STAGE).exists() is False
+        assert repo.current_branch == 'main'
+        assert repo.is_dirty is False
+        # A clone pinned to the path it was adopted at would break once the directory moved.
+        assert subprocess.run(['git', 'config', '--get', 'core.worktree'], cwd=target, capture_output=True).returncode == 1
 
     def test_an_unreachable_remote_leaves_the_directory_alone(self, tmp_path):
         target = occupied(tmp_path, **{'local.env': 'SECRET\n'})

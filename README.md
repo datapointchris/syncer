@@ -74,7 +74,7 @@ The repo-level view and `--per-branch` share the same policy engine and concurre
 
 `--json` on either verb writes the whole run to **stdout** as JSON with nothing else mixed in — the report, the per-repo detail, and the grouped failure causes with git's own stderr. The default view's JSON is built from the same snapshots the event stream records, so it cannot disagree with `syncer stats` about what happened. `--per-branch --json` gives one row for each branch that the text view covers, and records no run.
 
-`syncer issues --json` and `syncer stats --json` write what those commands print. `issues` gives one row per issue with its `kind`, and still exits 1 when there is one. `stats` gives the 30-day summary, each repo's commits and latest recorded status, the dirty and stale repos, and the recent runs.
+`syncer issues --json` and `syncer stats --json` write what those commands print. `issues` gives one row per issue with its `kind`, and still exits 1 when there is one. `stats` gives the 30-day summary, each repo's commits and latest recorded status, the stale repos, and the recent runs. Its `frequently_dirty` list counts the runs that found a repo with uncommitted or unpushed work, so a clean repo that was only ahead counts too.
 
 ## Config
 

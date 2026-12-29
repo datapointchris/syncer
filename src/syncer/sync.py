@@ -144,6 +144,7 @@ def snapshot(report: RepoBranchReport) -> RepoSnapshot:
         stashes=report.stashes,
         policy=report.policy_name,
         branches=branches,
+        out_of_scope_branches=report.out_of_scope,
     )
 
 

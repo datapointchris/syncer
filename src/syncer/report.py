@@ -43,8 +43,10 @@ from typing import NamedTuple
 from syncer.breaker import HostBreaker
 from syncer.breaker import Trip
 from syncer.classify import ClassifyError
+from syncer.classify import branches_out_of_scope
 from syncer.classify import classify_repo
 from syncer.classify import refresh_remote
+from syncer.classify import tracking_for
 from syncer.config import RepoConfig
 from syncer.config import SyncerConfig
 from syncer.config import ToolConfig
@@ -86,12 +88,15 @@ from syncer.policy import Action
 from syncer.policy import BranchState
 from syncer.policy import Policy
 from syncer.policy import PrimaryState
+from syncer.policy import Scope
 from syncer.policy import asks_first
 from syncer.policy import decide
 from syncer.policy import is_watched_remote
 from syncer.progress import RunProgress
 from syncer.remedy import Remedy
 from syncer.remedy import remedy_for
+from syncer.remedy import shell_line
+from syncer.repos import BranchTracking
 from syncer.repos import GitFailure
 from syncer.repos import PathState
 from syncer.repos import RefMoves
@@ -102,6 +107,7 @@ from syncer.repos import find_repo_in_search_paths
 from syncer.repos import origin_mismatch
 from syncer.repos import path_state
 from syncer.repos import reset_abort
+from syncer.tracking import RepoSnapshot
 from syncer.tracking import RepoStatus
 
 DEFAULT_JOBS = 16
@@ -254,6 +260,12 @@ class RepoBranchReport:
     name: str = ''
     policy_name: str | None = None
     rows: list[BranchRow] = field(default_factory=list)
+    # The local branches the policy's scope left unclassified, and that scope. None where no branch
+    # list was read: a lifecycle or failed report, or a scope that names one branch. Never affects
+    # severity, since the policy chose not to judge them, but a report of the rows alone would
+    # pass for the whole repo.
+    out_of_scope: list[str] | None = None
+    scope: Scope | None = None
     error: str | None = None
     # Git's own words for `error`, rendered under it. An error a user cannot act on is barely
     # better than no error, and every realistic cause here is named only in git's stderr.
@@ -483,6 +495,7 @@ def build_branch_rows(
     *,
     fetched: bool = False,
     yes: bool = False,
+    tracking: dict[str, BranchTracking] | None = None,
 ) -> list[BranchRow]:
     """Classify → decide → (execute if apply) for every in-scope branch. Shared by both surfaces.
 
@@ -491,7 +504,7 @@ def build_branch_rows(
     refuses it as it would unasked. Under `yes` no rule asks, so each runs as its plain action.
     """
     rows = []
-    for state in classify_repo(repo, policy, tree, fetched=fetched):
+    for state in classify_repo(repo, policy, tree, fetched=fetched, tracking=tracking):
         action = decide(state, policy)
         asks = asks_first(state, policy) and not yes
         # The whole tree's dirtiness, matching what the execute-time guards consult. state.dirty is
@@ -547,9 +560,13 @@ def failed_report(
     )
 
 
-def screen_label(repo_config: RepoConfig) -> str:
-    """How a repo is named on screen: its path when that says where it is, else its name."""
-    return repo_config.path if repo_config.path.startswith('~') else repo_config.name
+def screen_label(repo: RepoConfig | RepoSnapshot) -> str:
+    """How a repo is named on screen: its path when that says where it is, else its name.
+
+    Takes a registry entry or a recorded snapshot, so a repo reads the same in a live report and
+    in the history `stats` draws.
+    """
+    return repo.path if repo.path.startswith('~') else repo.name
 
 
 def skipped_report(repo_config: RepoConfig, trip: Trip, url: str) -> RepoBranchReport:
@@ -667,7 +684,7 @@ def build_repo_report(
         occupied = state is PathState.NO_REPO
         found = find_repo_in_search_paths(repo.name, search_paths, claimed_paths)
         if found:
-            return lifecycle(Lifecycle.PATH_MISMATCH, f'found at {found} (update repos.json manually)')
+            return lifecycle(Lifecycle.PATH_MISMATCH, f'found at {found} — record that path: syncer config edit registry')
         if apply:
             # repo.url, not contacted_url: there is no clone yet, so there is no origin to read —
             # and asking git for one inside a directory that does not exist raises.
@@ -720,7 +737,8 @@ def build_repo_report(
         return failed_report(repo, label, repo_config, 'fetch failed — sync state not verified against origin', policy_name)
     tree = repo.working_tree()
     try:
-        rows = build_branch_rows(repo, policy, tree, apply, fetched=True, yes=yes)
+        tracking = tracking_for(repo, policy.scope)
+        rows = build_branch_rows(repo, policy, tree, apply, fetched=True, yes=yes, tracking=tracking)
     except ClassifyError as exc:
         return failed_report(repo, label, repo_config, f'could not classify {exc.branch}', policy_name, tree)
     if any(row.outcome and row.outcome.status in ('done', 'failed') for row in rows):
@@ -733,6 +751,8 @@ def build_repo_report(
         name=repo_config.name,
         policy_name=policy_name,
         rows=rows,
+        out_of_scope=branches_out_of_scope(policy.scope, tracking),
+        scope=policy.scope,
         uncommitted=tree.uncommitted,
         stashes=tree.stashes,
         origin_mismatch=origin_mismatch(repo),
@@ -890,11 +910,13 @@ def needs_attention(report: RepoBranchReport) -> bool:
     anything above SYNCED is either work syncer will do or work you have to. The exceptions are a
     watched remote-only branch and the tag fetch's findings, which deliberately never affect
     severity — a branch someone asked to be told about, or a tag syncer would not overwrite,
-    should not need a flag to appear.
+    should not need a flag to appear — and a local branch the policy's scope left unchecked, since
+    a repo hidden as synced would vouch for it.
     """
     return (
         report_severity(report) > Severity.SYNCED
         or bool(report.remote_only)
+        or bool(report.out_of_scope)
         or bool(report.moved_tags)
         or report.tag_fetch_error is not None
     )
@@ -940,6 +962,7 @@ def branch_json(report: RepoBranchReport) -> dict:
         'origin_mismatch': report.origin_mismatch,
         'moved_tags': report.moved_tags,
         'tag_fetch_error': report.tag_fetch_error,
+        'out_of_scope_branches': report.out_of_scope,
         'skipped': {'host': report.skipped.host, 'cause': report.skipped.cause.value} if report.skipped else None,
         'branches': [
             {
@@ -1058,6 +1081,18 @@ def shorten_home(text: str) -> str:
     return text.replace(f"'{home}", "~/'").replace(home, '~/')
 
 
+def origin_fix_lines(path: str, expected_url: str) -> list[str]:
+    """The two fixes for a clone whose origin disagrees with the registry, one for each side.
+
+    syncer cannot tell a deliberate fork from a mistake, so it names both and runs neither.
+    """
+    set_url = shell_line('git', '-C', str(Path(path).expanduser()), 'remote', 'set-url', 'origin', expected_url)
+    return [
+        f'to point the clone at the registry: {shorten_home(set_url)}',
+        "to record the clone's origin instead: syncer config edit registry",
+    ]
+
+
 def render_remedy(remedy: Remedy) -> None:
     """The commands under the row they belong to, on stdout with it.
 
@@ -1105,10 +1140,9 @@ def render_report(report: RepoBranchReport, apply: bool) -> None:
         # soft_wrap: both lines are URLs, and the point of the check is to hand you two you can
         # compare and copy. Rich's own wrapping breaks them mid-path.
         console.print(f'  [yellow]{ICON_WARN}  origin is {literal_markup(report.origin_mismatch)}[/yellow]', soft_wrap=True)
-        console.print(
-            f'    [yellow]registry expects {literal_markup(report.expected_url)} (fix the remote or repos.json by hand)[/yellow]',
-            soft_wrap=True,
-        )
+        console.print(f'    [yellow]registry expects {literal_markup(report.expected_url)}[/yellow]', soft_wrap=True)
+        for line in origin_fix_lines(report.path, report.expected_url):
+            console.print(f'    [yellow]{literal_markup(line)}[/yellow]', soft_wrap=True)
     render_row = apply_line if apply else branch_line
     for row in report.rows:
         console.print(render_row(row, report.uncommitted, report.stashes))
@@ -1116,6 +1150,12 @@ def render_report(report: RepoBranchReport, apply: bool) -> None:
     for branch, age in report.remote_only:
         # No local copy, so nothing to sync — browse it with `git log origin/<branch>`.
         console.print(f'  [blue]{ICON_DOT}  origin/{branch} — remote only, last commit {age}[/blue]')
+    if report.out_of_scope and report.scope is not None:
+        count = len(report.out_of_scope)
+        noun, pronoun = ('local branch', 'it') if count == 1 else ('local branches', 'them')
+        console.print(
+            f'  [blue]{ICON_DOT}  {count} {noun} not checked (scope: {report.scope.value}) — [cyan]-p observe[/cyan] lists {pronoun}[/blue]'
+        )
     render_tag_findings(report)
     console.print()
 

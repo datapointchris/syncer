@@ -13,6 +13,7 @@ from syncer.config import ToolConfig
 from syncer.config import repo_for
 from syncer.output import LINE_WIDTH
 from syncer.output import RUN_COUNTERS
+from syncer.output import clock_time
 from syncer.output import console
 from syncer.report import screen_label
 from syncer.repos import PathState
@@ -37,11 +38,6 @@ def bar_room(label_width: int, suffix_width: int, preferred: int) -> int:
     running on. A bar is never shorter than one block.
     """
     return max(1, min(preferred, LINE_WIDTH - 2 - label_width - 1 - 2 - suffix_width))
-
-
-def snapshot_label(snap: RepoSnapshot) -> str:
-    """How a recorded repo is named on screen, by the rule screen_label applies to the registry."""
-    return snap.path if snap.path.startswith('~') else snap.name
 
 
 def time_ago(moment: dt.datetime) -> str:
@@ -179,7 +175,7 @@ def frequently_dirty(events: list[SyncRunEvent]) -> list[DirtyRepo]:
         for snap in event.repos:
             if snap.uncommitted > 0 or snap.unpushed > 0:
                 dirty_counts[snap.path] += 1
-                labels[snap.path] = snapshot_label(snap)
+                labels[snap.path] = screen_label(snap)
 
     threshold = max(2, len(recent) // 4)
     return [
@@ -195,7 +191,7 @@ def show_frequently_dirty(events: list[SyncRunEvent]) -> None:
         return
 
     console.print()
-    console.print('  [bold]Frequently Dirty Repos[/bold]')
+    console.print('  [bold]Repos Often Unsynced (uncommitted or unpushed)[/bold]')
     console.print('  ' + '\u2500' * 42)
 
     suffixes = [f'{repo.dirty_runs} of {repo.runs} runs ({repo.dirty_runs / repo.runs:.0%})' for repo in frequent]
@@ -212,7 +208,7 @@ def show_stale(events: list[SyncRunEvent]) -> None:
         return
     labels: dict[str, str] = {}
     for event in events:
-        labels.update({snap.path: snapshot_label(snap) for snap in event.repos})
+        labels.update({snap.path: screen_label(snap) for snap in event.repos})
 
     console.print()
     console.print('  [bold]Stale Repos (uncommitted > 3 days)[/bold]')
@@ -333,7 +329,7 @@ def show_recent_runs(events: list[SyncRunEvent]) -> None:
     console.print('  ' + '\u2500' * 62)
 
     for event in latest_runs(events):
-        date_str = event.timestamp.strftime('%b %d  %H:%M')
+        date_str = clock_time(event.timestamp)
         summary = ', '.join(
             f'{count} {counter.text}' for counter in RUN_COUNTERS if (count := counter.count(event.summary)) or counter.always_shown
         )

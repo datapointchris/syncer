@@ -127,6 +127,8 @@ class RepoSnapshot(BaseModel):
     # Additive per-branch fields (default empty → old events still validate, stats.py unaffected).
     policy: str | None = None
     branches: list[BranchSnapshot] = []
+    # The local branches the policy's scope left unclassified. None where no branch list was read.
+    out_of_scope_branches: list[str] | None = None
     # When this repo was first found dirty, with no clean run since. Each run copies it from the
     # one before, so the last event alone says how long. None where the repo is clean.
     dirty_since: dt.datetime | None = None
